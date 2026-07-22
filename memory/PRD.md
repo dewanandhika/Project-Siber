@@ -35,16 +35,22 @@ Buatkan sebuah aplikasi web bernama CEID (Cyber Executive Intelligence Dashboard
 - ✅ **Incident Timeline** (iter 1) — case detail page at `/threats/:id` and `/incidents/:id` with vertical event timeline, notes composer, document uploads (5MB, base64 in Mongo), status selector auto-firing timeline events, executive read-only, cascade delete.
 - ✅ **Executive PDF Report** (iter 2) — `/reports` page + backend endpoints:
   - `GET /api/reports/executive/preview` returns JSON preview (stats, top incidents, alerts, period)
-  - `GET /api/reports/executive` returns branded PDF (dark cyber theme, ~80KB) with 5 sections: Situasi, Ancaman Utama, Statistik & Tren (charts via matplotlib), Analisa Tren, Rekomendasi Tindakan
-  - Date range selector + presets (7/14/30 hari); default = last 7 days
-  - Download filename: `CEID-Executive-Report-YYYYMMDD-YYYYMMDD.pdf`
+  - `GET /api/reports/executive` returns branded PDF (dark cyber theme, ~80KB) with 5 sections
   - Uses `reportlab==5.0.0` + `matplotlib==3.11.1`
-  - 15 new pytest cases, all pass. Frontend E2E verified for executive.
+  - 15 new pytest cases, all pass.
+- ✅ **Cyber Takedown Monitoring** (iter 3) — new `/takedowns` module:
+  - Backend endpoints under `/api/takedowns/*`: CRUD with report_number auto-gen (TD-YYYYMMDD-NNN), filters (status/platform/category/overdue/date), `dashboard/stats` (answers all pimpinan questions: total, processed_by_komdigi, taken_down, pending, avg_duration_days, top_platform, success_rate, 14-day trend), `dashboard/alerts` (SLA overdue >7 days + platform surge).
+  - Auto-manages `submitted_at`/`completed_at` on status transitions.
+  - 6 statuses with color visual per spec: `taken_down`=green, `in_progress`=yellow, `rejected`=red, `submitted`=blue, `needs_retry`=orange, `draft`=slate.
+  - Frontend page: 6 KPI cards, alert banner, platform breakdown, full table with all requested columns (No. Laporan/Tanggal/Pelapor/Platform/Kategori/URL/No. Komdigi/Status/Durasi/Aksi), CRUD dialog, filters, overdue toggle, executive read-only.
+  - Seeded 64 realistic takedown records (weights [1,3,5,6,2,2]).
+  - 24 new pytest cases, all pass. Frontend E2E verified for both admin (CRUD) and executive (read-only).
 
 ## Phase 2 — Backlog (Prioritized)
 - **P0**
   - ~~Incident Management with timeline + docs + notes.~~ ✅
   - ~~Intelligence Report generator (Executive PDF export).~~ ✅
+  - ~~Cyber Takedown Monitoring System.~~ ✅
 - **P1**
   - Statistics deep-dive page (month-over-month, resolution rate, per-analyst).
   - User Management UI (Spatie-equivalent role/permission editor).
