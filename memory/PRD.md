@@ -31,9 +31,21 @@ Buatkan sebuah aplikasi web bernama CEID (Cyber Executive Intelligence Dashboard
 - ✅ Early Warning Alert Banner: auto-detects critical threats + category surges (>30% 24h vs prior 24h), navbar bell notification count.
 - ✅ Seed data: 120 realistic Indonesian cyber incidents (Phishing/Malware/Ransomware/Judi Online/Hoaks/etc.).
 
+## Phase 2 — In Progress (Feb 22, 2026)
+- ✅ **Incident Timeline** — case detail page at `/threats/:id` and `/incidents/:id` with:
+  - Vertical event timeline (auto-logs: `created`, `status_change`, `note`, `document`)
+  - Analyst notes composer (RBAC-gated)
+  - File uploads (5MB max, stored base64 in MongoDB `documents` collection) with download endpoint
+  - Status selector in meta card that auto-fires timeline events
+  - Executive role: fully read-only (composer/upload hidden, status shown as badge, downloads still work)
+  - Cascade delete on threat removes timeline events + documents
+  - Sidebar "Incident Management" enabled (mirrors threat list route)
+  - Backend endpoints: `GET/POST /api/threats/{id}/timeline`, `POST /api/threats/{id}/documents`, `GET /api/documents/{id}`, single-threat `GET /api/threats/{id}`
+  - 18 new pytest cases, all pass. Frontend E2E verified for analyst + executive roles.
+
 ## Phase 2 — Backlog (Prioritized)
 - **P0**
-  - Incident Management System with timeline + document upload + analyst notes.
+  - ~~Incident Management System with timeline + document upload + analyst notes.~~ ✅ Done
   - Intelligence Report generator (Executive PDF export).
 - **P1**
   - Statistics deep-dive page (month-over-month, resolution rate, per-analyst).
