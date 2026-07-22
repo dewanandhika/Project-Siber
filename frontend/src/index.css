@@ -4,7 +4,8 @@
 
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=IBM+Plex+Sans:wght@300;400;500;600;700&display=swap');
 
-:root {
+/* ===== DARK THEME (default) ===== */
+:root, [data-theme="dark"] {
     --background: 222 47% 4%;
     --foreground: 210 40% 96%;
     --card: 222 47% 7%;
@@ -32,6 +33,29 @@
     --radius: 0.5rem;
 }
 
+/* ===== LIGHT THEME ===== */
+[data-theme="light"] {
+    --background: 210 40% 98%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 213 94% 45%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 94%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 210 40% 94%;
+    --muted-foreground: 215 16% 40%;
+    --accent: 189 85% 35%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 32% 86%;
+    --input: 214 32% 86%;
+    --ring: 213 94% 45%;
+}
+
 * {
     border-color: hsl(var(--border));
     box-sizing: border-box;
@@ -52,6 +76,13 @@ body {
         radial-gradient(circle at 20% 10%, rgba(6, 182, 212, 0.05) 0%, transparent 50%),
         radial-gradient(circle at 80% 90%, rgba(59, 130, 246, 0.05) 0%, transparent 50%);
     background-attachment: fixed;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+[data-theme="light"] body {
+    background-image:
+        radial-gradient(circle at 20% 10%, rgba(6, 182, 212, 0.08) 0%, transparent 50%),
+        radial-gradient(circle at 80% 90%, rgba(59, 130, 246, 0.08) 0%, transparent 50%);
 }
 
 .font-mono, .mono {
@@ -65,18 +96,10 @@ body {
         linear-gradient(90deg, rgba(59, 130, 246, 0.08) 1px, transparent 1px);
     background-size: 40px 40px;
 }
-
-/* Scanlines overlay */
-.scanlines::after {
-    content: "";
-    pointer-events: none;
-    position: absolute; inset: 0;
-    background: repeating-linear-gradient(
-        0deg,
-        rgba(255,255,255,0.015) 0px,
-        rgba(255,255,255,0.015) 1px,
-        transparent 1px, transparent 3px
-    );
+[data-theme="light"] .cyber-grid {
+    background-image:
+        linear-gradient(rgba(59, 130, 246, 0.12) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(59, 130, 246, 0.12) 1px, transparent 1px);
 }
 
 /* Pulse for critical alert */
@@ -101,9 +124,9 @@ body {
 }
 ::-webkit-scrollbar-thumb:hover { background: hsl(var(--primary)); }
 
-/* Leaflet dark tweaks */
+/* Leaflet tweaks per theme */
 .leaflet-container {
-    background: #020617 !important;
+    background: hsl(var(--background)) !important;
     font-family: 'IBM Plex Sans', sans-serif;
 }
 .leaflet-popup-content-wrapper,
@@ -113,16 +136,20 @@ body {
     border: 1px solid hsl(var(--border));
     border-radius: 6px;
 }
-.leaflet-control-attribution {
+[data-theme="dark"] .leaflet-control-attribution {
     background: rgba(2, 6, 23, 0.7) !important;
     color: #94a3b8 !important;
+}
+[data-theme="light"] .leaflet-control-attribution {
+    background: rgba(255, 255, 255, 0.85) !important;
+    color: #475569 !important;
 }
 .leaflet-control-attribution a { color: #06b6d4 !important; }
 
 /* Selection */
 ::selection {
     background: rgba(6, 182, 212, 0.35);
-    color: #f8fafc;
+    color: hsl(var(--foreground));
 }
 
 /* Focus ring override */
@@ -130,3 +157,95 @@ body {
     outline: 2px solid hsl(var(--accent));
     outline-offset: 2px;
 }
+
+/* ============================================================
+   LIGHT THEME OVERRIDES for hardcoded slate/dark utility classes
+   Applied ONLY when [data-theme="light"] is set on <html>.
+   ============================================================ */
+
+/* Backgrounds */
+[data-theme="light"] .bg-background { background-color: hsl(var(--background)); }
+[data-theme="light"] .bg-slate-950 { background-color: #ffffff; }
+[data-theme="light"] .bg-slate-950\/40 { background-color: rgba(248, 250, 252, 0.7); }
+[data-theme="light"] .bg-slate-950\/60 { background-color: rgba(241, 245, 249, 0.85); }
+[data-theme="light"] .bg-slate-950\/70 { background-color: rgba(241, 245, 249, 0.9); }
+[data-theme="light"] .bg-slate-950\/80 { background-color: rgba(241, 245, 249, 0.95); }
+[data-theme="light"] .bg-slate-950\/85 { background-color: rgba(255, 255, 255, 0.92); }
+[data-theme="light"] .bg-slate-900 { background-color: #ffffff; }
+[data-theme="light"] .bg-slate-900\/40 { background-color: rgba(248, 250, 252, 0.85); }
+[data-theme="light"] .bg-slate-900\/50 { background-color: rgba(241, 245, 249, 0.85); }
+[data-theme="light"] .bg-slate-900\/60 { background-color: rgba(241, 245, 249, 0.9); }
+[data-theme="light"] .bg-slate-900\/70 { background-color: rgba(241, 245, 249, 0.95); }
+[data-theme="light"] .bg-slate-800 { background-color: #e2e8f0; }
+[data-theme="light"] .bg-slate-800\/40 { background-color: rgba(226, 232, 240, 0.5); }
+[data-theme="light"] .bg-slate-800\/50 { background-color: rgba(226, 232, 240, 0.65); }
+[data-theme="light"] .bg-red-950\/30 { background-color: rgba(254, 226, 226, 0.6); }
+[data-theme="light"] .hover\:bg-slate-700:hover { background-color: #cbd5e1; }
+[data-theme="light"] .hover\:bg-slate-800:hover { background-color: #e2e8f0; }
+[data-theme="light"] .hover\:bg-slate-800\/50:hover { background-color: rgba(226, 232, 240, 0.6); }
+[data-theme="light"] .hover\:bg-slate-900\/60:hover { background-color: rgba(226, 232, 240, 0.5); }
+[data-theme="light"] .focus\:bg-red-500\/10:focus { background-color: rgba(239, 68, 68, 0.08); }
+
+/* Gradients */
+[data-theme="light"] .from-slate-950 { --tw-gradient-from: #f8fafc; }
+[data-theme="light"] .to-slate-900 { --tw-gradient-to: #ffffff; }
+
+/* Text - flip slate light → slate dark */
+[data-theme="light"] .text-slate-50 { color: #020617; }
+[data-theme="light"] .text-slate-100 { color: #0f172a; }
+[data-theme="light"] .text-slate-200 { color: #1e293b; }
+[data-theme="light"] .text-slate-300 { color: #334155; }
+[data-theme="light"] .text-slate-400 { color: #475569; }
+[data-theme="light"] .text-slate-500 { color: #64748b; }
+[data-theme="light"] .text-slate-600 { color: #94a3b8; }
+[data-theme="light"] .text-slate-700 { color: #cbd5e1; }
+[data-theme="light"] .hover\:text-slate-100:hover { color: #0f172a; }
+
+/* Cyan/blue accents stay similar but slightly darker for contrast */
+[data-theme="light"] .text-cyan-300 { color: #0e7490; }
+[data-theme="light"] .text-cyan-400 { color: #0891b2; }
+[data-theme="light"] .text-cyan-400\/70 { color: rgba(8, 145, 178, 0.85); }
+[data-theme="light"] .text-cyan-400\/80 { color: rgba(8, 145, 178, 0.9); }
+[data-theme="light"] .text-blue-400 { color: #2563eb; }
+[data-theme="light"] .text-emerald-400 { color: #059669; }
+[data-theme="light"] .text-yellow-400 { color: #ca8a04; }
+[data-theme="light"] .text-orange-400 { color: #ea580c; }
+[data-theme="light"] .text-red-300 { color: #b91c1c; }
+[data-theme="light"] .text-red-400 { color: #dc2626; }
+[data-theme="light"] .text-purple-400 { color: #7c3aed; }
+
+/* Borders */
+[data-theme="light"] .border-slate-700 { border-color: #cbd5e1; }
+[data-theme="light"] .border-slate-800 { border-color: #e2e8f0; }
+[data-theme="light"] .divide-slate-800 > * + * { border-color: #e2e8f0; }
+
+/* Login/Card backgrounds when using slate-900/70 with backdrop */
+[data-theme="light"] .backdrop-blur { background-color: rgba(255, 255, 255, 0.7); }
+
+/* Button/input override where explicit slate-950/60 is used */
+[data-theme="light"] input.bg-slate-950\/60,
+[data-theme="light"] input.bg-slate-950\/80,
+[data-theme="light"] textarea.bg-slate-950\/60,
+[data-theme="light"] textarea.bg-slate-950\/80 {
+    background-color: #ffffff;
+    color: #0f172a;
+}
+[data-theme="light"] button.bg-slate-900\/50,
+[data-theme="light"] button.bg-slate-900 {
+    background-color: #ffffff;
+    color: #0f172a;
+}
+
+/* Bright text tokens override on light */
+[data-theme="light"] .text-white { color: #0f172a; }
+
+/* Sonner toast override */
+[data-theme="light"] [data-sonner-toaster] [data-sonner-toast] {
+    background: #ffffff !important;
+    border: 1px solid #e2e8f0 !important;
+    color: #0f172a !important;
+}
+
+/* Preserve pure white in gradient avatars */
+[data-theme="light"] .from-cyan-500 { --tw-gradient-from: #06b6d4; }
+[data-theme="light"] .to-blue-600 { --tw-gradient-to: #2563eb; }

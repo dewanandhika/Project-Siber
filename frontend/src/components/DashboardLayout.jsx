@@ -3,6 +3,7 @@ import { Shield, LayoutDashboard, ShieldAlert, Map, LogOut, Bell, User, ChevronR
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import api from "@/lib/api";
+import ThemeToggle from "@/components/ThemeToggle";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem,
   DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -185,6 +186,8 @@ export default function DashboardLayout() {
               <span className="text-slate-700 mx-2">·</span>
               <span className="text-cyan-400">{new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} WIB</span>
             </div>
+
+            <ThemeToggle />
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

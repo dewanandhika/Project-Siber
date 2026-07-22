@@ -3,6 +3,7 @@ import { MapContainer, TileLayer, CircleMarker, Popup, Tooltip } from "react-lea
 import "leaflet/dist/leaflet.css";
 import { Radio, MapPin } from "lucide-react";
 import api from "@/lib/api";
+import { useTheme } from "@/lib/theme";
 
 const SEVERITY_COLOR = {
   Critical: "#ef4444",
@@ -16,6 +17,7 @@ const SEV_RADIUS = { Critical: 12, High: 10, Medium: 8, Low: 6 };
 export default function MapPage() {
   const [threats, setThreats] = useState([]);
   const [filter, setFilter] = useState("all");
+  const { isDark } = useTheme();
 
   useEffect(() => {
     api.get("/threats").then(({ data }) => setThreats(data));
@@ -66,13 +68,16 @@ export default function MapPage() {
 
       <div className="relative border border-slate-800 rounded-lg overflow-hidden bg-slate-950" style={{ height: "calc(100vh - 220px)", minHeight: 500 }}>
         <MapContainer
+          key={isDark ? "dark" : "light"}
           center={[-2.5, 118]}
           zoom={5}
           style={{ height: "100%", width: "100%" }}
           scrollWheelZoom
         >
           <TileLayer
-            url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+            url={isDark
+              ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+              : "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"}
             attribution='&copy; OpenStreetMap &copy; CARTO'
             subdomains="abcd"
             maxZoom={20}
