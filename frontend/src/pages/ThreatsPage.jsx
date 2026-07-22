@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Search, Filter, Trash2, Edit3, Download, X } from "lucide-react";
+import { Plus, Search, Filter, Trash2, Edit3, Download, X, Eye } from "lucide-react";
 import { toast } from "sonner";
+import { Link } from "react-router-dom";
 import api, { formatApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -287,26 +288,36 @@ export default function ThreatsPage() {
                     {new Date(t.created_at).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
                   </td>
                   <td className="px-4 py-3">
-                    {canEdit ? (
-                      <div className="flex gap-1">
-                        <button
-                          data-testid={`edit-btn-${t.id}`}
-                          onClick={() => openEdit(t)}
-                          className="w-7 h-7 rounded border border-slate-800 hover:border-cyan-500/50 hover:text-cyan-400 flex items-center justify-center text-slate-400"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          data-testid={`delete-btn-${t.id}`}
-                          onClick={() => setDeleteId(t.id)}
-                          className="w-7 h-7 rounded border border-slate-800 hover:border-red-500/50 hover:text-red-400 flex items-center justify-center text-slate-400"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="mono text-[10px] text-slate-600">READ-ONLY</span>
-                    )}
+                    <div className="flex gap-1">
+                      <Link
+                        to={`/threats/${t.id}`}
+                        data-testid={`view-btn-${t.id}`}
+                        className="w-7 h-7 rounded border border-slate-800 hover:border-cyan-500/50 hover:text-cyan-400 flex items-center justify-center text-slate-400"
+                        title="Buka Timeline"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </Link>
+                      {canEdit ? (
+                        <>
+                          <button
+                            data-testid={`edit-btn-${t.id}`}
+                            onClick={() => openEdit(t)}
+                            className="w-7 h-7 rounded border border-slate-800 hover:border-cyan-500/50 hover:text-cyan-400 flex items-center justify-center text-slate-400"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            data-testid={`delete-btn-${t.id}`}
+                            onClick={() => setDeleteId(t.id)}
+                            className="w-7 h-7 rounded border border-slate-800 hover:border-red-500/50 hover:text-red-400 flex items-center justify-center text-slate-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        <span className="mono text-[10px] text-slate-600 self-center ml-1">READ-ONLY</span>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

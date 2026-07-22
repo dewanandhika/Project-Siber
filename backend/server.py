@@ -12,7 +12,9 @@ import jwt
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, Query
+import base64
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, Query, UploadFile, File, Form
+from fastapi.responses import Response as FastAPIResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr
@@ -115,6 +117,30 @@ class ThreatUpdate(BaseModel):
     longitude: Optional[float] = None
     status: Optional[str] = None  # new | investigating | analysis | resolved
 
+class NoteInput(BaseModel):
+    content: str
+
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5MB per file
+
+async def add_timeline_event(threat_id: str, event_type: str, title: str,
+                             content: str = "", author: dict = None,
+                             document: Optional[dict] = None):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "threat_id": threat_id,
+        "type": event_type,  # created | status_change | note | document
+        "title": title,
+        "content": content,
+        "author_email": author.get("email") if author else "system",
+        "author_name": author.get("name") if author else "System",
+        "author_role": author.get("role") if author else "system",
+        "document": document,  # {id, filename, mime, size} — data stored separately
+        "created_at": now_utc().isoformat(),
+    }
+    await db.timeline_events.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
 # ---------- Auth Endpoints ----------
 def set_auth_cookie(response: Response, token: str):
     response.set_cookie(
@@ -189,17 +215,38 @@ async def create_threat(body: ThreatInput, user: dict = Depends(require_roles("s
     doc["created_by"] = user["email"]
     await db.threats.insert_one(doc)
     doc.pop("_id", None)
+    await add_timeline_event(
+        doc["id"], "created",
+        f"Insiden dibuka: {doc['title']}",
+        f"Kategori {doc['category']} · Severity {doc['severity']} · Wilayah {doc['region']}.",
+        user,
+    )
+    return doc
+
+@api.get("/threats/{threat_id}")
+async def get_threat(threat_id: str, _user: dict = Depends(get_current_user)):
+    doc = await db.threats.find_one({"id": threat_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Threat not found")
     return doc
 
 @api.put("/threats/{threat_id}")
-async def update_threat(threat_id: str, body: ThreatUpdate, _user: dict = Depends(require_roles("super_admin", "analyst"))):
+async def update_threat(threat_id: str, body: ThreatUpdate, user: dict = Depends(require_roles("super_admin", "analyst"))):
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
-    result = await db.threats.update_one({"id": threat_id}, {"$set": updates})
-    if result.matched_count == 0:
+    existing = await db.threats.find_one({"id": threat_id})
+    if not existing:
         raise HTTPException(status_code=404, detail="Threat not found")
+    await db.threats.update_one({"id": threat_id}, {"$set": updates})
     doc = await db.threats.find_one({"id": threat_id}, {"_id": 0})
+    # Log status change
+    if "status" in updates and updates["status"] != existing.get("status"):
+        await add_timeline_event(
+            threat_id, "status_change",
+            f"Status diubah: {existing.get('status', 'new')} → {updates['status']}",
+            "", user,
+        )
     return doc
 
 @api.delete("/threats/{threat_id}")
@@ -207,7 +254,83 @@ async def delete_threat(threat_id: str, _user: dict = Depends(require_roles("sup
     result = await db.threats.delete_one({"id": threat_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Threat not found")
+    await db.timeline_events.delete_many({"threat_id": threat_id})
+    await db.documents.delete_many({"threat_id": threat_id})
     return {"ok": True}
+
+# ---------- Timeline & Documents ----------
+@api.get("/threats/{threat_id}/timeline")
+async def list_timeline(threat_id: str, _user: dict = Depends(get_current_user)):
+    threat = await db.threats.find_one({"id": threat_id}, {"_id": 0})
+    if not threat:
+        raise HTTPException(status_code=404, detail="Threat not found")
+    events = await db.timeline_events.find({"threat_id": threat_id}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return {"threat": threat, "events": events}
+
+@api.post("/threats/{threat_id}/timeline")
+async def add_note(threat_id: str, body: NoteInput, user: dict = Depends(require_roles("super_admin", "analyst"))):
+    threat = await db.threats.find_one({"id": threat_id})
+    if not threat:
+        raise HTTPException(status_code=404, detail="Threat not found")
+    content = body.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="Note tidak boleh kosong")
+    event = await add_timeline_event(
+        threat_id, "note",
+        "Catatan analyst ditambahkan",
+        content, user,
+    )
+    return event
+
+@api.post("/threats/{threat_id}/documents")
+async def upload_document(
+    threat_id: str,
+    file: UploadFile = File(...),
+    description: str = Form(""),
+    user: dict = Depends(require_roles("super_admin", "analyst")),
+):
+    threat = await db.threats.find_one({"id": threat_id})
+    if not threat:
+        raise HTTPException(status_code=404, detail="Threat not found")
+    data = await file.read()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"File melebihi batas 5MB")
+    if len(data) == 0:
+        raise HTTPException(status_code=400, detail="File kosong")
+    doc_id = str(uuid.uuid4())
+    encoded = base64.b64encode(data).decode()
+    await db.documents.insert_one({
+        "id": doc_id,
+        "threat_id": threat_id,
+        "filename": file.filename or "unnamed",
+        "mime": file.content_type or "application/octet-stream",
+        "size": len(data),
+        "data_b64": encoded,
+        "uploaded_by": user["email"],
+        "uploaded_at": now_utc().isoformat(),
+    })
+    doc_meta = {
+        "id": doc_id, "filename": file.filename, "mime": file.content_type,
+        "size": len(data),
+    }
+    event = await add_timeline_event(
+        threat_id, "document",
+        f"Dokumen diunggah: {file.filename}",
+        description or "", user, document=doc_meta,
+    )
+    return event
+
+@api.get("/documents/{doc_id}")
+async def download_document(doc_id: str, _user: dict = Depends(get_current_user)):
+    doc = await db.documents.find_one({"id": doc_id})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    data = base64.b64decode(doc["data_b64"])
+    return FastAPIResponse(
+        content=data,
+        media_type=doc.get("mime", "application/octet-stream"),
+        headers={"Content-Disposition": f'attachment; filename="{doc["filename"]}"'},
+    )
 
 # ---------- Dashboard Stats ----------
 @api.get("/dashboard/stats")
@@ -431,6 +554,10 @@ async def create_indexes():
     await db.threats.create_index("id")
     await db.threats.create_index("created_at")
     await db.threats.create_index("category")
+    await db.timeline_events.create_index("threat_id")
+    await db.timeline_events.create_index("created_at")
+    await db.documents.create_index("id")
+    await db.documents.create_index("threat_id")
 
 @app.on_event("startup")
 async def startup():

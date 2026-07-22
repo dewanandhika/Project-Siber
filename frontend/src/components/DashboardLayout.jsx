@@ -1,5 +1,5 @@
 import { Outlet, NavLink, useLocation } from "react-router-dom";
-import { Shield, LayoutDashboard, ShieldAlert, Map, LogOut, Bell, User, ChevronRight } from "lucide-react";
+import { Shield, LayoutDashboard, ShieldAlert, Map, LogOut, Bell, User, ChevronRight, Briefcase } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import api from "@/lib/api";
@@ -11,11 +11,11 @@ import {
 const NAV = [
   { to: "/", label: "Executive Overview", icon: LayoutDashboard, end: true, badge: null },
   { to: "/threats", label: "Threat Monitoring", icon: ShieldAlert, badge: null },
+  { to: "/incidents", label: "Incident Management", icon: Briefcase, badge: null },
   { to: "/map", label: "Digital Threat Map", icon: Map, badge: null },
 ];
 
 const DEFERRED = [
-  { label: "Incident Management", tag: "P2" },
   { label: "Statistics", tag: "P2" },
   { label: "Intelligence Report", tag: "P2" },
   { label: "User Management", tag: "P2" },
@@ -120,7 +120,13 @@ export default function DashboardLayout() {
           <div className="mono text-[11px] uppercase tracking-widest text-slate-500">
             <span className="text-cyan-400">//</span> Command Center
             <span className="text-slate-700 mx-2">/</span>
-            <span className="text-slate-300">{location.pathname === "/" ? "Executive Overview" : location.pathname === "/threats" ? "Threat Monitoring" : "Digital Threat Map"}</span>
+            <span className="text-slate-300">
+              {location.pathname === "/"
+                ? "Executive Overview"
+                : location.pathname.startsWith("/threats") || location.pathname.startsWith("/incidents")
+                ? (location.pathname.match(/\/(threats|incidents)\/[^/]+/) ? "Incident Detail" : "Threat Monitoring")
+                : "Digital Threat Map"}
+            </span>
           </div>
           <div className="ml-auto flex items-center gap-3">
             <div className="mono text-[11px] text-slate-500 hidden md:block">

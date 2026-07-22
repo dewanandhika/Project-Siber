@@ -1,0 +1,63 @@
+{
+  "summary": "CEID Phase 2 iteration 1 (Incident Timeline) full E2E testing. Added 18 new backend pytest cases for /api/threats/{id}/timeline (GET+POST), /api/threats/{id}/documents (multipart+RBAC+5MB limit), /api/documents/{id} download, single-threat GET, auto timeline events on create/status change, and cascade delete. All 18 new + 27 Phase 1 tests pass (45 total). Playwright covered analyst full flow (view-btn navigation, meta card, auto 'created' event, post-note, status change, file upload + preview + clear-file + upload-btn, doc download blob) and executive read-only flow (composer/upload/status-select hidden, timeline+documents still viewable & downloadable, /incidents mirror route works, sidebar Incident Management entry present).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_phase2_timeline.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml",
+    "/app/test_reports/pytest/phase2_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is now ~586 lines (up from 459). It crosses the 500-line comfort threshold and has heterogeneous concerns (auth, threats, timeline, documents, dashboard, seed). Recommend splitting into routers/ in the next Phase 2 iteration (routers/auth.py, routers/threats.py, routers/timeline.py, routers/documents.py, routers/dashboard.py, services/seed.py).",
+    "Documents are stored as base64 inside MongoDB (data_b64 field). With 5MB per file limit and no cap on doc count per threat, this can inflate the collection quickly. Consider GridFS or object storage in a later iteration.",
+    "download_document reads the entire file into memory and base64-decodes on every request. For larger corpora this becomes an issue; streaming or a signed-URL pattern would scale better.",
+    "No content-type sniffing / MIME validation on upload — server trusts client-provided content_type. For a security-focused dashboard, consider validating file magic bytes and whitelisting mime types.",
+    "add_timeline_event is called on threat POST/PUT but seed_threats() inserts directly to db.threats and skips timeline logging. As a result, all 120 seeded threats have empty timelines until first user interaction. Not a bug (functional and covered in tests), but worth a docstring or a seed_timeline() pass for demo polish.",
+    "No pagination on GET /api/threats/{id}/timeline (uses .to_list(500)). Fine now, but a long-running incident could exceed it.",
+    "downloadDoc in IncidentDetailPage.jsx uses fetch (not the shared axios `api`). Auth logic is duplicated (Bearer header, credentials). Consider moving to a helper in @/lib/api that returns a Blob.",
+    "No 400 handler if user POSTs to /api/threats/{id}/documents with no file field (multipart missing) — FastAPI returns 422 with default message which is fine, but the frontend `formatApiError` may not render well for validation arrays."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_phase2_timeline.py (new, 18 tests)"
+  ],
+  "success_rate": {
+    "backend": "100% (45/45 — 27 Phase 1 + 18 Phase 2)",
+    "frontend": "100% critical Phase 2 flows"
+  },
+  "test_credentials": "Verified against /app/memory/test_credentials.md — admin@ceid.id/Admin@2026, analyst@ceid.id/Analyst@2026, executive@ceid.id/Executive@2026 all work.",
+  "seed_data_creation": "None persisted. Phase 2 pytest tests create TEST_ prefixed threats and clean up. Playwright tests create PW_TEST_ threats via API and delete them in finally block.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Phase 2 timeline + documents is fully working end-to-end. Backend endpoints: GET/POST /api/threats/{id}/timeline, POST /api/threats/{id}/documents (multipart file+description), GET /api/documents/{id}. MAX_UPLOAD_BYTES=5MB. add_timeline_event helper fires on POST /api/threats (created event) and on PUT /api/threats/{id} when status changes (status_change event). Cascade delete on DELETE /api/threats/{id} removes timeline_events + documents. Seed threats (120) do NOT have timeline events since seeder inserts directly. Frontend IncidentDetailPage.jsx uses data-testid: incident-detail-page, back-to-threats, status-select, note-composer, note-input, post-note-btn, upload-card, file-input, pick-file-btn, clear-file-btn, file-desc, upload-btn, event-{type}, doc-item-{docId}, download-doc-{docId}. Sidebar has nav-incident-management. /incidents and /incidents/:id mirror /threats and /threats/:id. Executive role: composer/upload/status-select hidden, status shown as badge, downloads still work. Known cosmetic: toast notifications may briefly overlap user-menu-btn — allow ~4s before clicking logout after any action that emits a toast.",
+  "detailed_verification": {
+    "backend_timeline_get": "GET /api/threats/{id}/timeline returns {threat, events[]} for all authenticated roles; 404 on unknown id; 401 unauth",
+    "backend_timeline_post": "POST as analyst → 200 with type=note event; empty content (whitespace only) → 400; as executive → 403; on missing threat → 404",
+    "backend_status_change_event": "PUT /api/threats/{id} with new status auto-creates status_change event with title 'Status diubah: X → Y'; setting same status again does NOT create duplicate event",
+    "backend_document_upload": "multipart with file+description as analyst → 200 with document meta (id, filename, mime, size); as executive → 403; >5MB → 413; unknown threat → 404",
+    "backend_document_download": "GET /api/documents/{id} returns file bytes with Content-Disposition attachment; filename=\"...\"; unknown → 404",
+    "backend_created_event_on_create": "POST /api/threats auto-inserts type=created event with title 'Insiden dibuka: {title}'",
+    "backend_cascade_delete": "DELETE /api/threats/{id} removes threat + associated timeline_events + documents (verified GET → 404 on all three)",
+    "backend_get_single_threat": "GET /api/threats/{id} returns single doc without _id, 404 on unknown, 401 unauth",
+    "frontend_analyst_view_btn": "Threats list view-btn-{id} navigates to /threats/{id} which loads IncidentDetailPage",
+    "frontend_analyst_meta_card": "Meta card shows Kategori/Severity/Wilayah/Platform/Pelapor/Status + description",
+    "frontend_analyst_note_flow": "note-input + post-note-btn creates event-note with author role analyst, visible on page immediately",
+    "frontend_analyst_status_change": "status-select changes status → adds event-status_change to timeline",
+    "frontend_analyst_upload_flow": "file-input via pick-file-btn shows preview (clear-file-btn works), upload-btn uploads → event-document + doc-item-{id} appears in sidebar",
+    "frontend_analyst_download": "Click doc-item-{docId} triggers blob download with filename",
+    "frontend_analyst_back": "back-to-threats returns to /threats list",
+    "frontend_executive_readonly": "note-composer, upload-card, status-select, pick-file-btn, post-note-btn all HIDDEN; status shows as text badge (not select); event timeline still visible; doc-item downloads still work",
+    "frontend_sidebar_incident_mgmt": "nav-incident-management sidebar entry present and navigates to /incidents",
+    "frontend_incidents_mirror": "/incidents route renders same ThreatsPage; /incidents/{id} renders IncidentDetailPage",
+    "frontend_threats_list_unaffected": "search, filters, export-csv, add-threat-btn (for editors) still work"
+  },
+  "rca_of_the_issue": "No bugs found in this iteration."
+}
