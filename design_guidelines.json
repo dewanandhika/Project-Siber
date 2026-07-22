@@ -1,0 +1,104 @@
+{
+  "project_name": "CEID (Cyber Executive Intelligence Dashboard)",
+  "theme_concept": {
+    "description": "Cyber Security Command Center / Military Intelligence Dashboard. Dark-first, elegant, precise, authoritative, highly scannable.",
+    "mode": "dark"
+  },
+  "typography": {
+    "headings": "JetBrains Mono (Terminal/Cyber feel, precision for data)",
+    "body": "IBM Plex Sans (High readability for data tables and logs)",
+    "rules": [
+      "No Inter, Roboto, Space Grotesk.",
+      "Use tracking-tight for large headings.",
+      "Uppercase + wide tracking for overlines and labels.",
+      "Ensure off-white (e.g., text-slate-200) for long-session readability instead of pure white."
+    ]
+  },
+  "colors": {
+    "archetype": "Swiss & High-Contrast (adapted for Cyber Command)",
+    "background": {
+      "base": "#020617 (slate-950)",
+      "surface": "#0F172A (slate-900)",
+      "surface_hover": "#1E293B (slate-800)"
+    },
+    "accents": {
+      "primary": "#3B82F6 (blue-500)",
+      "cyber_blue": "#06B6D4 (cyan-500) - For digital map markers and highlights",
+      "critical": "#EF4444 (red-500) - For critical threats and active breaches",
+      "high": "#F97316 (orange-500)",
+      "medium": "#EAB308 (yellow-500)",
+      "low": "#3B82F6 (blue-500)"
+    },
+    "text": {
+      "primary": "#F8FAFC (slate-50)",
+      "secondary": "#94A3B8 (slate-400)"
+    },
+    "rules": [
+      "Avoid pure pure black (#000000). Always use navy-tinted greys (slate).",
+      "FORBIDDEN_COLOR: #1B93A4 (Teal). Do not use this specific shade.",
+      "Use semantic severity colors intentionally to guide the executive's eye.",
+      "Use semi-transparent borders for surfaces (border-slate-800) instead of heavy shadows."
+    ]
+  },
+  "visual_enhancers": {
+    "surface_style": "Retro-Futurism / Grid Borders",
+    "effects": [
+      "Subtle neon glow (drop-shadow) on critical threat alerts.",
+      "Flat backgrounds with crisp 1px borders.",
+      "Layered elevation using surface lightness, not drop shadows."
+    ]
+  },
+  "grids_and_layouts": {
+    "dashboard_mode": "High Density Grid (Mode B)",
+    "spacing": "Dense but structured. p-4 or p-6 inside cards. gap-4 or gap-6 between cards.",
+    "bento_grid": "Use bento grid layout for the Executive Overview (e.g., Map spans col-span-2 row-span-2, stat cards col-span-1)."
+  },
+  "components": {
+    "cards": "Cardless or max 8px border-radius (rounded-lg). Flat slate-900 backgrounds with border-slate-800. No heavy dropshadows.",
+    "tables": "Shadcn UI tables. Compact padding. Zebra striping with slate-900/slate-800 for readability.",
+    "charts": "Shadcn Charts or Recharts. Dark-first: use thin bright lines and translucent fills.",
+    "alerts": "Early Warning Alert Banner across the top. Red background (bg-red-500/10) with sharp red border (border-red-500) and pulsing indicator.",
+    "map": "Leaflet.js using a dark tile layer (CartoDB Dark Matter). Use HeatmapLayer for threat intensity in Indonesia."
+  },
+  "features": [
+    "Executive Overview Dashboard (Stat cards, line chart for trends, bar chart for regions, pie chart for platforms, heatmap).",
+    "Cyber Threat Monitoring (CRUD, filter date, export, risk levels: Critical/High/Medium/Low, categories: Phishing/Malware/etc.).",
+    "Digital Threat Map (Leaflet.js of Indonesia).",
+    "Early Warning Alerts (Top banner).",
+    "Role-based sidebar navigation (Dashboard, Threat Monitoring, Incident Management, Statistics, Intelligence Report, User Management).",
+    "Navbar with User Profile & Notifications."
+  ],
+  "accessibility": {
+    "contrast": "Ensure APCA minimum contrast. Use text-slate-200 against slate-900.",
+    "focus": "focus:ring-2 focus:ring-cyan-500 focus:outline-none",
+    "motion": "Respect prefers-reduced-motion."
+  },
+  "media": {
+    "image_urls": [
+      {
+        "url": "https://images.pexels.com/photos/28446973/pexels-photo-28446973.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "Avatar for Executive / Super Admin in Navbar",
+        "category": "avatars"
+      }
+    ],
+    "icons": "lucide-react (Standard, sharp icons for dashboard), @phosphor-icons/react (for dense data interfaces)."
+  },
+  "instructions_to_main_agent": [
+    "Build the frontend using React, Tailwind CSS, and Shadcn UI (.js files, no TypeScript).",
+    "Implement Leaflet for the Map using 'react-leaflet'. Use the OSM dark tile layer: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'.",
+    "Generate realistic Indonesian dummy cyber incidents (e.g., locations in Jakarta, Surabaya, Bali; threats like 'Phishing', 'Ransomware' on Govt sites).",
+    "Apply 'JetBrains Mono' font for statistics numbers and headers, and 'IBM Plex Sans' for data tables.",
+    "Construct the Sidebar and Navbar with a military intelligence command center feel (dark slate, thin bright borders).",
+    "Do NOT use transparent backgrounds for the dropdown menus or sticky headers. Ensure backdrop-blur or solid bg-slate-900 is used.",
+    "Include data-testid attributes on all interactive elements (buttons, links, form inputs)."
+  ],
+  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
+    "Do not converge toward generic AI outputs. Create a distinctive, high-end Cyber Command Center.",
+    "No pure black or generic grey gradients. Use slate/navy tints.",
+    "Use layered design elements with clear z-index hierarchy.",
+    "Do not use `transition: all`. Target specific properties.",
+    "Do not center-align the app container (`.App { text-align: center; }` is forbidden).",
+    "Never use placeholder URLs for images. Use the provided avatar URL.",
+    "Use sonner for toast notifications."
+  ]
+}
