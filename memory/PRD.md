@@ -53,6 +53,14 @@ Buatkan sebuah aplikasi web bernama CEID (Cyber Executive Intelligence Dashboard
   - Frontend Import dialog: template download, drag-and-drop file picker, dry-run preview, real import with per-row error details ("Baris N · pelapor" + bullet list)
   - RBAC: analyst/admin only; executive gets 403
   - 23 new pytest cases, all pass (107/107 total).
+- ✅ **XLSX (Excel) Import Support** (iter 6):
+  - New `GET /api/takedowns/template-xlsx` — styled Excel template (bold white header on dark bg, column widths, frozen top row)
+  - Updated `POST /api/takedowns/import` accepts both `.csv` and `.xlsx`; response includes `file_type` field
+  - `_parse_xlsx` helper via `openpyxl==3.1.5` (read_only mode)
+  - Handles int/float/bool cell coercion, empty middle rows, invalid binaries
+  - Size limit raised 5MB → 10MB for both formats
+  - Frontend: two template buttons (cyan CSV + emerald XLSX), file picker `accept=".csv,.xlsx"`, file preview shows Excel/CSV label
+  - 20 new pytest cases, all pass (127/127 total).
 - ✅ **Mobile Responsive Layout** (iter 5) — full mobile + tablet + desktop support:
   - Sidebar → collapsible drawer on mobile (`<lg` breakpoint) with hamburger toggle, backdrop overlay, auto-close on route change
   - Navbar: date/time hidden on mobile, breadcrumb shows only current page, avatar shows initials only on small screens
