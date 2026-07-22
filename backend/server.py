@@ -15,6 +15,8 @@ from typing import List, Optional
 import base64
 import csv
 import io
+import httpx
+import asyncio
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, Query, UploadFile, File, Form
 from fastapi.responses import Response as FastAPIResponse
 from starlette.middleware.cors import CORSMiddleware
@@ -157,6 +159,53 @@ TAKEDOWN_PLATFORMS = ["WhatsApp", "Instagram", "Facebook", "TikTok", "Twitter/X"
                      "YouTube", "Telegram", "Website", "Shopee", "Tokopedia"]
 
 SLA_DAYS = 7  # overdue threshold
+
+# ---------- URL Verification (auto-takedown detection) ----------
+VERIFY_TIMEOUT_SEC = 12.0
+VERIFY_USER_AGENT = "Mozilla/5.0 (compatible; CEID-Verifier/1.0; +https://cyber-intel-hub.id)"
+# HTTP codes that strongly indicate the content is gone
+DEAD_CODES = {404, 410, 451}
+# HTTP codes that suggest access blocked (still counts as taken down)
+BLOCKED_CODES = {403}
+
+
+async def probe_url(url: str) -> dict:
+    """Probe a URL. Return {is_down, http_code, reason, method}."""
+    if not url or not (url.startswith("http://") or url.startswith("https://")):
+        return {"is_down": False, "http_code": None, "reason": "URL tidak valid", "method": "skip"}
+    headers = {"User-Agent": VERIFY_USER_AGENT, "Accept": "*/*"}
+    try:
+        async with httpx.AsyncClient(
+            follow_redirects=True,
+            timeout=VERIFY_TIMEOUT_SEC,
+            verify=False,  # allow self-signed to avoid false-positive down
+            limits=httpx.Limits(max_connections=10),
+        ) as client:
+            try:
+                r = await client.head(url, headers=headers)
+                method = "HEAD"
+                if r.status_code == 405 or r.status_code == 501:
+                    r = await client.get(url, headers=headers)
+                    method = "GET"
+            except httpx.HTTPError:
+                r = await client.get(url, headers=headers)
+                method = "GET"
+        code = r.status_code
+        if code in DEAD_CODES:
+            return {"is_down": True, "http_code": code, "reason": f"HTTP {code} — konten dihapus/diblokir", "method": method}
+        if code in BLOCKED_CODES:
+            return {"is_down": True, "http_code": code, "reason": f"HTTP {code} — akses ditolak (kemungkinan diblokir)", "method": method}
+        if 400 <= code < 500:
+            return {"is_down": True, "http_code": code, "reason": f"HTTP {code} — konten tidak dapat diakses", "method": method}
+        if 500 <= code < 600:
+            return {"is_down": False, "http_code": code, "reason": f"HTTP {code} — server error (inconclusive)", "method": method}
+        return {"is_down": False, "http_code": code, "reason": f"HTTP {code} — masih online", "method": method}
+    except httpx.TimeoutException:
+        return {"is_down": True, "http_code": None, "reason": "Timeout — URL tidak merespons", "method": "timeout"}
+    except (httpx.ConnectError, httpx.NetworkError):
+        return {"is_down": True, "http_code": None, "reason": "Connection error — DNS/host tidak dapat dijangkau", "method": "network"}
+    except Exception as e:
+        return {"is_down": False, "http_code": None, "reason": f"Error: {str(e)[:80]}", "method": "error"}
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5MB per file
 
@@ -745,6 +794,98 @@ def _parse_xlsx(raw: bytes) -> tuple[list[str], list[dict]]:
         rows.append(row_dict)
     wb.close()
     return headers, rows
+
+
+async def _apply_verify_result(tk: dict, result: dict, actor_email: str) -> dict:
+    """Persist verification result. Auto-flip to taken_down if URL inaccessible."""
+    now_iso = now_utc().isoformat()
+    updates = {
+        "last_verified_at": now_iso,
+        "last_verify_code": result.get("http_code"),
+        "last_verify_reason": result.get("reason", ""),
+        "last_verify_is_down": bool(result.get("is_down")),
+        "last_verify_method": result.get("method", ""),
+        "last_verified_by": actor_email,
+        "updated_at": now_iso,
+    }
+    status_changed = False
+    if result.get("is_down") and tk.get("status") in ("submitted", "in_progress", "needs_retry"):
+        updates["status"] = "taken_down"
+        updates["completed_at"] = now_iso
+        prev_notes = (tk.get("notes") or "").strip()
+        auto_note = f"[AUTO-VERIFY {now_iso[:19]}Z] Status di-set ke Berhasil Ditakedown otomatis — {result.get('reason', '')}"
+        updates["notes"] = f"{auto_note}\n{prev_notes}" if prev_notes else auto_note
+        status_changed = True
+    await db.takedowns.update_one({"id": tk["id"]}, {"$set": updates})
+    doc = await db.takedowns.find_one({"id": tk["id"]}, {"_id": 0})
+    if not doc:
+        # Concurrent delete — fall back to merged in-memory view so batch stays consistent
+        doc = {**tk, **updates}
+        doc.pop("_id", None)
+    enriched = _tk_enrich(doc)
+    enriched["_status_auto_changed"] = status_changed
+    return enriched
+
+
+@api.post("/takedowns/verify-batch")
+async def verify_takedowns_batch(
+    limit: int = 30,
+    user: dict = Depends(require_roles("super_admin", "analyst")),
+):
+    """Batch-verify all takedowns with pending statuses. Auto-flip to taken_down
+    where URL is confirmed inaccessible. Skips draft & resolved."""
+    limit = max(1, min(int(limit), 100))
+    pending = await db.takedowns.find(
+        {"status": {"$in": ["submitted", "in_progress", "needs_retry"]}},
+        {"_id": 0},
+    ).sort("created_at", 1).to_list(limit)
+
+    if not pending:
+        return {"checked": 0, "auto_taken_down": 0, "still_online": 0, "results": []}
+
+    sem = asyncio.Semaphore(6)
+
+    async def _one(tk):
+        async with sem:
+            r = await probe_url(tk["content_url"])
+            updated = await _apply_verify_result(tk, r, user["email"])
+            return {
+                "id": tk["id"],
+                "report_number": tk.get("report_number"),
+                "url": tk["content_url"],
+                "http_code": r["http_code"],
+                "reason": r["reason"],
+                "is_down": r["is_down"],
+                "new_status": updated["status"],
+                "auto_taken_down": updated.get("_status_auto_changed", False),
+            }
+
+    results = await asyncio.gather(*[_one(t) for t in pending])
+    return {
+        "checked": len(results),
+        "auto_taken_down": sum(1 for r in results if r["auto_taken_down"]),
+        "still_online": sum(1 for r in results if not r["is_down"]),
+        "results": results,
+    }
+
+
+@api.post("/takedowns/{tk_id}/verify")
+async def verify_single_takedown(
+    tk_id: str,
+    user: dict = Depends(require_roles("super_admin", "analyst")),
+):
+    """Verify one takedown's URL. Auto-flip status if inaccessible."""
+    tk = await db.takedowns.find_one({"id": tk_id}, {"_id": 0})
+    if not tk:
+        raise HTTPException(status_code=404, detail="Takedown not found")
+    result = await probe_url(tk["content_url"])
+    updated = await _apply_verify_result(tk, result, user["email"])
+    return {
+        "takedown": updated,
+        "probe": result,
+        "auto_taken_down": updated.get("_status_auto_changed", False),
+    }
+
 
 
 @api.get("/takedowns/template")

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Plus, Search, Filter, Trash2, Edit3, Download, X, Eye, Clock,
   AlertTriangle, CheckCircle2, XCircle, RefreshCw, FileText, ExternalLink,
-  ShieldCheck, Send, TrendingUp, Upload, FileUp, FileCheck2,
+  ShieldCheck, Send, TrendingUp, Upload, FileUp, FileCheck2, Radar, Zap, Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import api, { API, formatApiError } from "@/lib/api";
@@ -150,6 +150,12 @@ export default function TakedownsPage() {
   const [importFile, setImportFile] = useState(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
+
+  // URL Verify state
+  const [verifyingId, setVerifyingId] = useState(null);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batching, setBatching] = useState(false);
+  const [batchResult, setBatchResult] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -330,6 +336,42 @@ export default function TakedownsPage() {
     setImporting(false);
   };
 
+  const verifyOne = async (id) => {
+    setVerifyingId(id);
+    try {
+      const { data } = await api.post(`/takedowns/${id}/verify`);
+      if (data.auto_taken_down) {
+        toast.success(`✓ URL tidak accessible — status otomatis di-set BERHASIL DITAKEDOWN`, { duration: 5000 });
+      } else if (data.probe.is_down) {
+        toast.info(`URL tidak accessible: ${data.probe.reason}`);
+      } else {
+        toast.info(`URL masih online: ${data.probe.reason}`);
+      }
+      load();
+    } catch (e) {
+      toast.error(formatApiError(e.response?.data?.detail) || "Gagal verifikasi");
+    }
+    setVerifyingId(null);
+  };
+
+  const verifyBatch = async () => {
+    setBatching(true);
+    setBatchResult(null);
+    try {
+      const { data } = await api.post("/takedowns/verify-batch", null, { params: { limit: 50 }, timeout: 120000 });
+      setBatchResult(data);
+      if (data.auto_taken_down > 0) {
+        toast.success(`✓ ${data.auto_taken_down} URL tidak accessible — otomatis berhasil ditakedown`, { duration: 5000 });
+      } else {
+        toast.info(`${data.checked} URL diperiksa, tidak ada auto-takedown`);
+      }
+      load();
+    } catch (e) {
+      toast.error(formatApiError(e.response?.data?.detail) || "Gagal batch verify");
+    }
+    setBatching(false);
+  };
+
   return (
     <div className="space-y-4" data-testid="takedowns-page">
       {/* Header */}
@@ -349,6 +391,16 @@ export default function TakedownsPage() {
           >
             <Download className="w-4 h-4 mr-1.5" /> Export CSV
           </Button>
+          {canEdit && (
+            <Button
+              data-testid="tk-verify-batch-btn"
+              onClick={() => { setBatchOpen(true); setBatchResult(null); }}
+              variant="outline"
+              className="mono text-xs uppercase tracking-widest border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10 text-emerald-300"
+            >
+              <Radar className="w-4 h-4 mr-1.5" /> Verify Semua URL
+            </Button>
+          )}
           {canEdit && (
             <Button
               data-testid="tk-import-btn"
@@ -519,6 +571,17 @@ export default function TakedownsPage() {
                   <td className="px-3 py-2.5">
                     {canEdit ? (
                       <div className="flex gap-1">
+                        {["submitted", "in_progress", "needs_retry"].includes(t.status) && (
+                          <button
+                            data-testid={`tk-verify-${t.id}`}
+                            onClick={() => verifyOne(t.id)}
+                            disabled={verifyingId === t.id}
+                            title="Cek URL — auto-set Berhasil Ditakedown jika tidak accessible"
+                            className="w-7 h-7 rounded border border-slate-800 hover:border-emerald-500/50 hover:text-emerald-400 flex items-center justify-center text-slate-400 disabled:opacity-50"
+                          >
+                            {verifyingId === t.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radar className="w-3.5 h-3.5" />}
+                          </button>
+                        )}
                         <button
                           data-testid={`tk-edit-${t.id}`}
                           onClick={() => openEdit(t)}
@@ -655,6 +718,121 @@ export default function TakedownsPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Batch Verify Dialog */}
+      <Dialog open={batchOpen} onOpenChange={(o) => { setBatchOpen(o); if (!o) setBatchResult(null); }}>
+        <DialogContent className="bg-slate-900 border-slate-800 max-w-2xl w-[95vw] sm:w-full max-h-[90vh] overflow-y-auto" data-testid="tk-batch-verify-dialog">
+          <DialogHeader>
+            <DialogTitle className="mono uppercase tracking-widest text-emerald-400 text-sm flex items-center gap-2">
+              <Radar className="w-4 h-4" /> Verify Semua URL — Auto-Takedown Detection
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="border border-slate-800 bg-slate-950/60 rounded p-3">
+              <div className="mono text-[11px] uppercase tracking-widest text-emerald-400 mb-2">Cara Kerja</div>
+              <div className="text-xs text-slate-400 space-y-1.5">
+                <div>Sistem akan cek semua takedown dengan status <span className="mono text-blue-400">Diajukan</span>, <span className="mono text-yellow-400">Dalam Proses</span>, atau <span className="mono text-orange-400">Perlu Tindakan Ulang</span> (max 50 sekaligus).</div>
+                <div className="mono text-[10px] text-slate-500 mt-2">Auto-flip ke <span className="text-emerald-400 font-bold">BERHASIL DITAKEDOWN</span> jika URL:</div>
+                <ul className="mono text-[10px] text-slate-400 space-y-0.5 pl-3">
+                  <li>• Return HTTP 404 / 410 / 451 (konten dihapus)</li>
+                  <li>• Return HTTP 403 (akses diblokir)</li>
+                  <li>• Return HTTP 4xx lainnya</li>
+                  <li>• Timeout ({">"} 12 detik)</li>
+                  <li>• DNS/connection error (domain tidak ada)</li>
+                </ul>
+                <div className="mono text-[10px] text-slate-500 mt-1">TIDAK auto-flip jika HTTP 2xx/3xx (online) atau 5xx (server error - inconclusive).</div>
+              </div>
+            </div>
+
+            {!batchResult && !batching && (
+              <div className="flex justify-center">
+                <Button
+                  data-testid="tk-batch-verify-start"
+                  onClick={verifyBatch}
+                  className="mono text-xs uppercase tracking-widest bg-emerald-500 hover:bg-emerald-400 text-slate-950"
+                >
+                  <Radar className="w-4 h-4 mr-1.5" /> Mulai Verifikasi
+                </Button>
+              </div>
+            )}
+
+            {batching && (
+              <div className="border border-emerald-500/30 bg-emerald-500/5 rounded p-6 text-center">
+                <Loader2 className="w-8 h-8 text-emerald-400 animate-spin mx-auto mb-2" />
+                <div className="mono text-xs uppercase tracking-widest text-emerald-400 blink-dot">Memverifikasi URL...</div>
+                <div className="mono text-[10px] text-slate-500 mt-1">Bisa memakan waktu 30-60 detik</div>
+              </div>
+            )}
+
+            {batchResult && (
+              <div data-testid="tk-batch-verify-result" className="border border-slate-800 rounded overflow-hidden">
+                <div className="grid grid-cols-3 divide-x divide-slate-800">
+                  <div className="p-3 bg-cyan-500/5">
+                    <div className="mono text-[10px] uppercase tracking-widest text-slate-400">Diperiksa</div>
+                    <div className="mono text-2xl font-bold text-cyan-400 mt-1">{batchResult.checked}</div>
+                  </div>
+                  <div className="p-3 bg-emerald-500/5">
+                    <div className="mono text-[10px] uppercase tracking-widest text-slate-400">Auto Takedown</div>
+                    <div className="mono text-2xl font-bold text-emerald-400 mt-1">{batchResult.auto_taken_down}</div>
+                  </div>
+                  <div className="p-3 bg-slate-800/40">
+                    <div className="mono text-[10px] uppercase tracking-widest text-slate-400">Masih Online</div>
+                    <div className="mono text-2xl font-bold text-slate-200 mt-1">{batchResult.still_online}</div>
+                  </div>
+                </div>
+
+                {batchResult.results && batchResult.results.length > 0 && (
+                  <div className="border-t border-slate-800 bg-slate-950/60 max-h-72 overflow-y-auto">
+                    <div className="p-2 mono text-[10px] uppercase tracking-widest text-slate-400 bg-slate-900/60 border-b border-slate-800">
+                      Detail Hasil
+                    </div>
+                    <div className="p-2 space-y-1.5">
+                      {batchResult.results.map((r, i) => (
+                        <div key={i} className={`flex items-start gap-2 p-2 rounded border ${r.auto_taken_down ? "border-emerald-500/40 bg-emerald-500/5" : r.is_down ? "border-orange-500/30 bg-orange-500/5" : "border-slate-800 bg-slate-900/40"}`}>
+                          {r.auto_taken_down ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /> :
+                           r.is_down ? <AlertTriangle className="w-3.5 h-3.5 text-orange-400 shrink-0 mt-0.5" /> :
+                           <Zap className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />}
+                          <div className="min-w-0 flex-1">
+                            <div className="mono text-[10px] text-slate-300">
+                              <span className="text-cyan-400">{r.report_number}</span>
+                              {r.http_code && <span className="text-slate-500"> · HTTP {r.http_code}</span>}
+                              {r.auto_taken_down && <span className="text-emerald-400 font-bold ml-1">→ AUTO TAKEDOWN</span>}
+                            </div>
+                            <div className="mono text-[10px] text-slate-500 truncate">{r.url}</div>
+                            <div className="mono text-[10px] text-slate-400">{r.reason}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setBatchOpen(false)}
+              className="mono text-xs uppercase tracking-widest text-slate-400"
+            >
+              Tutup
+            </Button>
+            {batchResult && (
+              <Button
+                data-testid="tk-batch-verify-again"
+                onClick={verifyBatch}
+                disabled={batching}
+                className="mono text-xs uppercase tracking-widest bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+              >
+                Jalankan Lagi
+              </Button>
+            )}
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
