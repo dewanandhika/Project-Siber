@@ -32,21 +32,19 @@ Buatkan sebuah aplikasi web bernama CEID (Cyber Executive Intelligence Dashboard
 - ✅ Seed data: 120 realistic Indonesian cyber incidents (Phishing/Malware/Ransomware/Judi Online/Hoaks/etc.).
 
 ## Phase 2 — In Progress (Feb 22, 2026)
-- ✅ **Incident Timeline** — case detail page at `/threats/:id` and `/incidents/:id` with:
-  - Vertical event timeline (auto-logs: `created`, `status_change`, `note`, `document`)
-  - Analyst notes composer (RBAC-gated)
-  - File uploads (5MB max, stored base64 in MongoDB `documents` collection) with download endpoint
-  - Status selector in meta card that auto-fires timeline events
-  - Executive role: fully read-only (composer/upload hidden, status shown as badge, downloads still work)
-  - Cascade delete on threat removes timeline events + documents
-  - Sidebar "Incident Management" enabled (mirrors threat list route)
-  - Backend endpoints: `GET/POST /api/threats/{id}/timeline`, `POST /api/threats/{id}/documents`, `GET /api/documents/{id}`, single-threat `GET /api/threats/{id}`
-  - 18 new pytest cases, all pass. Frontend E2E verified for analyst + executive roles.
+- ✅ **Incident Timeline** (iter 1) — case detail page at `/threats/:id` and `/incidents/:id` with vertical event timeline, notes composer, document uploads (5MB, base64 in Mongo), status selector auto-firing timeline events, executive read-only, cascade delete.
+- ✅ **Executive PDF Report** (iter 2) — `/reports` page + backend endpoints:
+  - `GET /api/reports/executive/preview` returns JSON preview (stats, top incidents, alerts, period)
+  - `GET /api/reports/executive` returns branded PDF (dark cyber theme, ~80KB) with 5 sections: Situasi, Ancaman Utama, Statistik & Tren (charts via matplotlib), Analisa Tren, Rekomendasi Tindakan
+  - Date range selector + presets (7/14/30 hari); default = last 7 days
+  - Download filename: `CEID-Executive-Report-YYYYMMDD-YYYYMMDD.pdf`
+  - Uses `reportlab==5.0.0` + `matplotlib==3.11.1`
+  - 15 new pytest cases, all pass. Frontend E2E verified for executive.
 
 ## Phase 2 — Backlog (Prioritized)
 - **P0**
-  - ~~Incident Management System with timeline + document upload + analyst notes.~~ ✅ Done
-  - Intelligence Report generator (Executive PDF export).
+  - ~~Incident Management with timeline + docs + notes.~~ ✅
+  - ~~Intelligence Report generator (Executive PDF export).~~ ✅
 - **P1**
   - Statistics deep-dive page (month-over-month, resolution rate, per-analyst).
   - User Management UI (Spatie-equivalent role/permission editor).
