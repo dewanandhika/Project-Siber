@@ -1,0 +1,45 @@
+{
+  "summary": "Security hardening verification (SEC-001/002/003) — 25 new pytest cases in /app/backend/tests/test_security_hardening.py, ALL PASS. Combined regression suite is now 152/152 passing (127 prior + 25 new). Every prior test still passes — no regression. Coverage: (SEC-001 registration) POST /api/auth/register ignores any client-supplied role field — attempts with role='super_admin' and role='analyst' both return a user with role='executive'; registration without role also yields role='executive'; the JWT payload's role claim is 'executive'; a freshly-registered user attempting POST /api/threats gets 403 Forbidden. (SEC-001 admin endpoints) GET /api/users as super_admin returns list without password_hash and without _id; as analyst → 403; as executive → 403; unauthenticated → 401. POST /api/users/{id}/role as super_admin promotes user (verified end-to-end: register→promote→re-login→POST /api/threats now 200); as analyst → 403; as executive → 403; self-demote → 400 'Tidak dapat menurunkan role diri sendiri'; invalid role 'hacker' → 400; unknown user_id → 404. (SEC-002 seed idempotency) Static source review of seed_users() confirmed pattern: guards each insert with 'if not await db.users.find_one', never calls update_one/replace_one to modify existing passwords; demo users gated behind SEED_DEMO_USERS env; admin/analyst/executive demo logins all still working with documented credentials. (SEC-003 cookie flag) POST /api/auth/login Set-Cookie header includes 'access_token=', 'HttpOnly', and 'SameSite=Lax'; 'Secure' attribute is absent (matches current SESSION_COOKIE_SECURE=false in /app/backend/.env); test parametrizes on env — will assert Secure present when env=true.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_security_hardening.py",
+    "/app/test_reports/pytest/security_hardening.xml",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "SPEC DEVIATION (positive): The review request stated 'GET /api/auth/me from that promoted user's token still shows old role (JWT snapshot)'. Actual implementation of get_current_user (server.py:75) fetches the user from MongoDB by JWT sub, so /api/auth/me returns the LATEST role from DB — role revocation is effective immediately even with an old token. This is MORE secure than the spec (better UX for demote/revoke). The JWT payload itself is still a snapshot (verified via base64-decoded role='executive'), so downstream JWT-only validators would see the old role. Recommend documenting this behavior in the credentials/security notes.",
+    "SEC-001 hardening is solid: RegisterInput Pydantic model has no 'role' field at all (extra=ignore by default), and register() hardcodes role='executive'. Any FastAPI clients sending role=... will have it silently dropped at the schema layer — good defense in depth.",
+    "server.py has grown to 1352 lines. The new user-mgmt endpoints (GET /api/users, POST /api/users/{id}/role) add another ~25 lines. Extract routers/users.py + services/auth.py before it hits 1500.",
+    "POST /api/users/{id}/role updates the DB but does NOT invalidate outstanding JWTs of the target user. If admin DEMOTES a compromised super_admin to executive, that user's existing JWT still decodes with role='super_admin' — but every protected endpoint uses require_roles → get_current_user which DB-fetches, so the demotion IS effective at the endpoint layer. So demote works. However, any code path that trusts the JWT payload directly (not present today) would be vulnerable. Add a note in the module docstring.",
+    "There's no audit log entry for role changes. Recommend inserting a doc into an audit_events collection (actor_id, actor_email, target_id, old_role, new_role, timestamp) inside change_user_role. Currently a rogue super_admin could promote/demote silently.",
+    "No rate-limit on POST /api/auth/register — an attacker can create unbounded executive accounts (denial-of-quality). Consider a per-IP rate limiter or CAPTCHA.",
+    "POST /api/users/{id}/role RoleChangeInput.role is a plain str; consider tightening to Literal['super_admin','analyst','executive'] so Pydantic returns 422 (not 400) for schema violations, and OpenAPI docs get an enum.",
+    "seed_users() logs at INFO which is fine, but log the fact that demo users are being seeded on every startup where SEED_DEMO_USERS=true — makes it obvious in prod logs if someone accidentally left it enabled.",
+    "The CORS block (server.py:1333-1352) correctly refuses wildcard+credentials but silently downgrades to allow_credentials=False when CORS_ORIGINS=='*'. Frontend uses fetch with credentials=include or axios withCredentials — those calls will fail on cookie transmission in production if operator leaves CORS_ORIGINS='*'. Currently /app/backend/.env has CORS_ORIGINS='*'; ensure production deploy sets an explicit origin list, otherwise cookie-based auth from browser is broken.",
+    "Test hygiene: I used @example.com for generated test emails because pydantic's email-validator rejects reserved TLDs like .test / .local. If future security tests need to bulk-create users, seed with a common domain and clean up post-run."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_security_hardening.py (new, 25 tests, ALL PASS)",
+    "/app/test_reports/pytest/security_hardening.xml (junit output)",
+    "/app/test_reports/pytest/pytest_results.xml (combined 152/152 junit)"
+  ],
+  "success_rate": {
+    "backend": "100% (25/25 new SEC + 127/127 prior = 152/152 total)",
+    "frontend": "not tested (backend-only iteration per review request)"
+  },
+  "test_credentials": "admin@ceid.id/Admin@2026 (super_admin), analyst@ceid.id/Analyst@2026 (analyst, demo), executive@ceid.id/Executive@2026 (executive, demo) — all verified. Demo users gated behind SEED_DEMO_USERS=true which is currently set in /app/backend/.env.",
+  "seed_data_creation": "18 transient test users created via /api/auth/register with prefix 'TEST_sec_*@example.com' during the test run — ALL cleaned up post-run via direct mongo delete_many({'email': {'$regex': '^test_sec.*@example.com$'}}). No permanent seed. No threats persisted (all created inside promote-flow test were deleted immediately after assertion).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Security hardening iter 7 complete. Fixes verified: SEC-001 (register ignores role field, admin-only role management endpoints work), SEC-002 (seed_users insert-guarded, never overwrites password_hash), SEC-003 (cookie Secure flag env-driven, absent in dev). New endpoints: GET /api/users (super_admin only, returns list without password_hash/_id), POST /api/users/{id}/role (super_admin only, body {role: 'super_admin'|'analyst'|'executive'}, refuses self-demote with 400, returns 404 on unknown id, 400 on invalid role). RegisterInput model no longer accepts role. All 152 backend tests pass. Notable positive spec deviation: /api/auth/me is DB-backed, so role updates are visible immediately with an old JWT (spec assumed JWT snapshot). Next agent should verify frontend LoginPage and any admin UI for user role management if that gets added — currently no frontend user-management UI shipped in this iteration.",
+  "rca_of_the_issue": "N/A — no product bugs. The 6 initial test failures I hit were purely test-authoring issues on my side: (a) I used @sec.test emails which pydantic email-validator rejects (RFC 6761 reserved TLD) → fixed by using @example.com; (b) my JWT-snapshot assumption assumed /api/auth/me was payload-only but it's DB-backed → adjusted test to verify JWT payload directly for the snapshot claim and confirmed re-login returns new role. Both were test-side corrections."
+}

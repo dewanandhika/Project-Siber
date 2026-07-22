@@ -91,7 +91,13 @@ class RegisterInput(BaseModel):
     email: EmailStr
     password: str
     name: str
-    role: str = "executive"  # super_admin | analyst | executive
+    # SEC-001: role is NOT accepted from client input.
+    # All self-registrations create a least-privilege 'executive' account.
+    # Role elevation must be performed by an existing super_admin via
+    # POST /api/users/{id}/role.
+
+class RoleChangeInput(BaseModel):
+    role: str  # super_admin | analyst | executive
 
 class LoginInput(BaseModel):
     email: EmailStr
@@ -174,10 +180,12 @@ async def add_timeline_event(threat_id: str, event_type: str, title: str,
     return doc
 
 # ---------- Auth Endpoints ----------
+COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE", "false").lower() == "true"
+
 def set_auth_cookie(response: Response, token: str):
     response.set_cookie(
         key="access_token", value=token, httponly=True,
-        secure=False, samesite="lax", max_age=12*3600, path="/"
+        secure=COOKIE_SECURE, samesite="lax", max_age=12*3600, path="/"
     )
 
 @api.post("/auth/register")
@@ -185,18 +193,19 @@ async def register(body: RegisterInput, response: Response):
     email = body.email.lower()
     if await db.users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="Email already registered")
-    if body.role not in ("super_admin", "analyst", "executive"):
-        raise HTTPException(status_code=400, detail="Invalid role")
+    # SEC-001: Always create least-privilege 'executive' account.
+    # Role from client input is IGNORED. Elevation requires an admin action.
+    role = "executive"
     user_id = str(uuid.uuid4())
     doc = {
         "id": user_id, "email": email, "name": body.name,
-        "role": body.role, "password_hash": hash_password(body.password),
+        "role": role, "password_hash": hash_password(body.password),
         "created_at": now_utc().isoformat(),
     }
     await db.users.insert_one(doc)
-    token = create_access_token(user_id, email, body.role)
+    token = create_access_token(user_id, email, role)
     set_auth_cookie(response, token)
-    return {"id": user_id, "email": email, "name": body.name, "role": body.role, "token": token}
+    return {"id": user_id, "email": email, "name": body.name, "role": role, "token": token}
 
 @api.post("/auth/login")
 async def login(body: LoginInput, response: Response):
@@ -215,6 +224,29 @@ async def logout(response: Response, _user: dict = Depends(get_current_user)):
 
 @api.get("/auth/me")
 async def me(user: dict = Depends(get_current_user)):
+    return user
+
+# ---------- User Management (admin-only) ----------
+@api.get("/users")
+async def list_users(_admin: dict = Depends(require_roles("super_admin"))):
+    users = await db.users.find({}, {"_id": 0, "password_hash": 0}).to_list(1000)
+    return users
+
+@api.post("/users/{user_id}/role")
+async def change_user_role(
+    user_id: str,
+    body: RoleChangeInput,
+    admin: dict = Depends(require_roles("super_admin")),
+):
+    """Admin-only: promote/demote a user's role."""
+    if body.role not in ("super_admin", "analyst", "executive"):
+        raise HTTPException(status_code=400, detail="Invalid role")
+    if user_id == admin["id"] and body.role != "super_admin":
+        raise HTTPException(status_code=400, detail="Tidak dapat menurunkan role diri sendiri")
+    result = await db.users.update_one({"id": user_id}, {"$set": {"role": body.role}})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    user = await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
     return user
 
 # ---------- Threats CRUD ----------
@@ -1128,14 +1160,34 @@ THREAT_TITLES = {
 }
 
 async def seed_users():
-    users = [
-        {"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD, "name": "Super Admin", "role": "super_admin"},
+    """Seed the primary super_admin (from env) if it doesn't already exist.
+    SEC-002: We do NOT reset passwords on restart, and we do NOT hard-seed
+    analyst/executive accounts. Additional users should be created via the
+    registration flow and promoted by an admin via POST /api/users/{id}/role.
+    Demo seeding (analyst/executive test accounts) is opt-in via SEED_DEMO_USERS=true
+    for local development only.
+    """
+    # Primary admin
+    if not await db.users.find_one({"email": ADMIN_EMAIL}):
+        await db.users.insert_one({
+            "id": str(uuid.uuid4()),
+            "email": ADMIN_EMAIL,
+            "name": "Super Admin",
+            "role": "super_admin",
+            "password_hash": hash_password(ADMIN_PASSWORD),
+            "created_at": now_utc().isoformat(),
+        })
+        logger.info(f"Seeded primary admin: {ADMIN_EMAIL}")
+
+    # Demo users (opt-in — dev/testing only)
+    if os.environ.get("SEED_DEMO_USERS", "false").lower() != "true":
+        return
+    demo_users = [
         {"email": "analyst@ceid.id", "password": "Analyst@2026", "name": "Analyst Utama", "role": "analyst"},
         {"email": "executive@ceid.id", "password": "Executive@2026", "name": "Pimpinan CEID", "role": "executive"},
     ]
-    for u in users:
-        existing = await db.users.find_one({"email": u["email"]})
-        if not existing:
+    for u in demo_users:
+        if not await db.users.find_one({"email": u["email"]}):
             await db.users.insert_one({
                 "id": str(uuid.uuid4()),
                 "email": u["email"],
@@ -1144,12 +1196,7 @@ async def seed_users():
                 "password_hash": hash_password(u["password"]),
                 "created_at": now_utc().isoformat(),
             })
-            logger.info(f"Seeded user: {u['email']}")
-        elif not verify_password(u["password"], existing["password_hash"]):
-            await db.users.update_one(
-                {"email": u["email"]},
-                {"$set": {"password_hash": hash_password(u["password"])}}
-            )
+            logger.info(f"Seeded demo user: {u['email']}")
 
 async def seed_threats():
     count = await db.threats.count_documents({})
@@ -1283,10 +1330,23 @@ async def root():
 
 app.include_router(api)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# CORS: never allow wildcard origins together with credentials.
+_cors_origins_raw = os.environ.get('CORS_ORIGINS', '*')
+_cors_origins = [o.strip() for o in _cors_origins_raw.split(',') if o.strip()]
+if _cors_origins == ["*"]:
+    # Wildcard with credentials is rejected by browsers and unsafe.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_credentials=False,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+else:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_credentials=True,
+        allow_origins=_cors_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
