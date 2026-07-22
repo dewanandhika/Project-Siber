@@ -374,7 +374,7 @@ export default function TakedownsPage() {
 
       {/* KPI Cards */}
       {stats && (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
           <KpiCard testId="kpi-total" label="Total Pengajuan" value={stats.total} icon={FileText} tone="cyan" sub="Semua Laporan" />
           <KpiCard testId="kpi-processed" label="Diproses Komdigi" value={stats.processed_by_komdigi} icon={Send} tone="blue" sub="Sedang/Selesai" />
           <KpiCard testId="kpi-takendown" label="Berhasil Takedown" value={stats.taken_down} icon={CheckCircle2} tone="emerald" sub={`${stats.success_rate}% success rate`} />
@@ -470,7 +470,7 @@ export default function TakedownsPage() {
       {/* Table */}
       <div className="border border-slate-800 rounded-lg overflow-hidden bg-slate-900/40">
         <div className="overflow-x-auto">
-          <table className="w-full">
+          <table className="w-full min-w-[900px]">
             <thead className="bg-slate-950/60">
               <tr>
                 {["No. Laporan", "Tanggal", "Pelapor", "Platform", "Kategori", "URL Konten", "No. Komdigi", "Status", "Durasi", "Aksi"].map((h) => (
@@ -545,7 +545,7 @@ export default function TakedownsPage() {
 
       {/* Create/Edit dialog */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="bg-slate-900 border-slate-800 max-w-2xl">
+        <DialogContent className="bg-slate-900 border-slate-800 max-w-2xl w-[95vw] sm:w-full max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="mono uppercase tracking-widest text-cyan-400 text-sm">
               {editing ? "Edit Pengajuan Takedown" : "Ajukan Takedown Baru"}
@@ -658,7 +658,7 @@ export default function TakedownsPage() {
 
       {/* Import CSV Dialog */}
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
-        <DialogContent className="bg-slate-900 border-slate-800 max-w-2xl" data-testid="tk-import-dialog">
+        <DialogContent className="bg-slate-900 border-slate-800 max-w-2xl w-[95vw] sm:w-full max-h-[90vh] overflow-y-auto" data-testid="tk-import-dialog">
           <DialogHeader>
             <DialogTitle className="mono uppercase tracking-widest text-cyan-400 text-sm flex items-center gap-2">
               <FileUp className="w-4 h-4" /> Import Takedowns dari CSV

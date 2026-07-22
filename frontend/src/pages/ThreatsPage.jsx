@@ -250,7 +250,7 @@ export default function ThreatsPage() {
       {/* Table */}
       <div className="border border-slate-800 rounded-lg overflow-hidden bg-slate-900/40">
         <div className="overflow-x-auto">
-          <table className="w-full">
+          <table className="w-full min-w-[800px]">
             <thead className="bg-slate-950/60">
               <tr className="text-left">
                 {["Kasus", "Kategori", "Severity", "Wilayah", "Platform", "Status", "Waktu", "Aksi"].map((h) => (
@@ -328,7 +328,7 @@ export default function ThreatsPage() {
 
       {/* Create/Edit Modal */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="bg-slate-900 border-slate-800 max-w-2xl">
+        <DialogContent className="bg-slate-900 border-slate-800 max-w-2xl w-[95vw] sm:w-full max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="mono uppercase tracking-widest text-cyan-400 text-sm">
               {editing ? "Edit Ancaman" : "Tambah Ancaman Baru"}

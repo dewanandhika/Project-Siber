@@ -83,7 +83,7 @@ export default function DashboardPage() {
       <AlertBanner alerts={alerts} />
 
       {/* Stat cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard testId="stat-today" label="Laporan Hari Ini" value={stats.total_today} icon={Radio} tone="cyan" sub="24H Window" />
         <StatCard testId="stat-active" label="Kasus Aktif" value={stats.active} icon={Activity} tone="orange" sub="Being Handled" />
         <StatCard testId="stat-resolved" label="Kasus Selesai" value={stats.resolved} icon={CheckCircle2} tone="emerald" sub="Closed" />

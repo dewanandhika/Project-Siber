@@ -53,6 +53,14 @@ Buatkan sebuah aplikasi web bernama CEID (Cyber Executive Intelligence Dashboard
   - Frontend Import dialog: template download, drag-and-drop file picker, dry-run preview, real import with per-row error details ("Baris N · pelapor" + bullet list)
   - RBAC: analyst/admin only; executive gets 403
   - 23 new pytest cases, all pass (107/107 total).
+- ✅ **Mobile Responsive Layout** (iter 5) — full mobile + tablet + desktop support:
+  - Sidebar → collapsible drawer on mobile (`<lg` breakpoint) with hamburger toggle, backdrop overlay, auto-close on route change
+  - Navbar: date/time hidden on mobile, breadcrumb shows only current page, avatar shows initials only on small screens
+  - Content padding scales: `p-3` mobile → `p-4` sm → `p-6` lg
+  - All dialogs: `w-[95vw] sm:w-full` + `max-h-[90vh] overflow-y-auto` to prevent overflow
+  - Data tables: `min-w-[800px]/900px]` inside `overflow-x-auto` — horizontal scroll on mobile keeps all columns
+  - Grid density: KPI cards `grid-cols-2 sm:grid-cols-3 lg:grid-cols-6`; dashboard stats `grid-cols-2 lg:grid-cols-4`
+  - Verified visually at 390×844 (iPhone) and 1920×1080 (desktop)
 
 ## Phase 2 — Backlog (Prioritized)
 - **P0**

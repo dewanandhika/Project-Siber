@@ -194,7 +194,7 @@ export default function IncidentDetailPage() {
 
       {/* Meta card */}
       <div className="border border-slate-800 bg-slate-900/40 rounded-lg p-4">
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 sm:gap-4">
           <MetaItem label="Kategori" value={threat.category} />
           <MetaItem label="Severity">
             <span className={`mono text-[11px] uppercase tracking-widest font-bold px-2 py-0.5 rounded border ${SEV_COLOR[threat.severity]}`}>
