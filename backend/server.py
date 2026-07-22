@@ -120,6 +120,36 @@ class ThreatUpdate(BaseModel):
 class NoteInput(BaseModel):
     content: str
 
+class TakedownInput(BaseModel):
+    reporter: str
+    platform: str
+    category: str  # Judi Online | Pornografi | Penipuan | Hoaks | SARA | Radikalisme | Kekerasan Anak | Pelanggaran HKI | Konten Ilegal Lainnya
+    content_url: str
+    komdigi_ticket: Optional[str] = ""
+    description: Optional[str] = ""
+    status: Optional[str] = "draft"  # draft | submitted | in_progress | taken_down | rejected | needs_retry
+    notes: Optional[str] = ""
+
+class TakedownUpdate(BaseModel):
+    reporter: Optional[str] = None
+    platform: Optional[str] = None
+    category: Optional[str] = None
+    content_url: Optional[str] = None
+    komdigi_ticket: Optional[str] = None
+    description: Optional[str] = None
+    status: Optional[str] = None
+    notes: Optional[str] = None
+
+TAKEDOWN_STATUSES = ["draft", "submitted", "in_progress", "taken_down", "rejected", "needs_retry"]
+TAKEDOWN_CATEGORIES = [
+    "Judi Online", "Pornografi", "Penipuan", "Hoaks", "SARA",
+    "Radikalisme", "Kekerasan Anak", "Pelanggaran HKI", "Konten Ilegal Lainnya"
+]
+TAKEDOWN_PLATFORMS = ["WhatsApp", "Instagram", "Facebook", "TikTok", "Twitter/X",
+                     "YouTube", "Telegram", "Website", "Shopee", "Tokopedia"]
+
+SLA_DAYS = 7  # overdue threshold
+
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5MB per file
 
 async def add_timeline_event(threat_id: str, event_type: str, title: str,
@@ -448,6 +478,261 @@ async def dashboard_alerts(_user: dict = Depends(get_current_user)):
     return {"alerts": alerts, "count": len(alerts)}
 
 # ---------- Static reference ----------
+# ---------- Takedowns (Cyber Takedown Monitoring) ----------
+def _tk_duration_days(t: dict) -> Optional[float]:
+    """Return duration in days from submitted_at → completed_at (or now if pending)."""
+    submitted = t.get("submitted_at")
+    if not submitted:
+        return None
+    try:
+        start = datetime.fromisoformat(submitted.replace("Z", "+00:00"))
+    except Exception:
+        return None
+    end_iso = t.get("completed_at")
+    if end_iso:
+        try:
+            end = datetime.fromisoformat(end_iso.replace("Z", "+00:00"))
+        except Exception:
+            end = now_utc()
+    else:
+        end = now_utc()
+    delta = end - start
+    return round(delta.total_seconds() / 86400, 1)
+
+
+def _tk_enrich(t: dict) -> dict:
+    t = {k: v for k, v in t.items() if k != "_id"}
+    t["duration_days"] = _tk_duration_days(t)
+    t["is_overdue"] = (
+        t.get("status") in ("submitted", "in_progress", "needs_retry")
+        and t["duration_days"] is not None
+        and t["duration_days"] > SLA_DAYS
+    )
+    return t
+
+
+async def _next_report_number() -> str:
+    prefix = f"TD-{now_utc().strftime('%Y%m%d')}-"
+    count = await db.takedowns.count_documents({"report_number": {"$regex": f"^{prefix}"}})
+    return f"{prefix}{count + 1:03d}"
+
+
+@api.get("/takedowns")
+async def list_takedowns(
+    status: Optional[str] = None,
+    platform: Optional[str] = None,
+    category: Optional[str] = None,
+    overdue: Optional[bool] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    _user: dict = Depends(get_current_user),
+):
+    q = {}
+    if status and status != "all":
+        q["status"] = status
+    if platform and platform != "all":
+        q["platform"] = platform
+    if category and category != "all":
+        q["category"] = category
+    if start_date:
+        q.setdefault("created_at", {})["$gte"] = start_date
+    if end_date:
+        q.setdefault("created_at", {})["$lte"] = end_date
+    docs = await db.takedowns.find(q, {"_id": 0}).sort("created_at", -1).to_list(2000)
+    docs = [_tk_enrich(d) for d in docs]
+    if overdue:
+        docs = [d for d in docs if d["is_overdue"]]
+    return docs
+
+
+@api.get("/takedowns/dashboard/stats")
+async def takedowns_stats(_user: dict = Depends(get_current_user)):
+    docs = await db.takedowns.find({}, {"_id": 0}).to_list(5000)
+    docs = [_tk_enrich(d) for d in docs]
+
+    total = len(docs)
+    submitted_or_more = sum(1 for d in docs if d["status"] != "draft")
+    processed_by_komdigi = sum(1 for d in docs if d["status"] in ("in_progress", "taken_down", "rejected", "needs_retry"))
+    taken_down = sum(1 for d in docs if d["status"] == "taken_down")
+    rejected = sum(1 for d in docs if d["status"] == "rejected")
+    pending = sum(1 for d in docs if d["status"] in ("submitted", "in_progress", "needs_retry"))
+    draft = sum(1 for d in docs if d["status"] == "draft")
+    overdue = sum(1 for d in docs if d["is_overdue"])
+
+    # Average completion days (only completed)
+    completed_durations = [d["duration_days"] for d in docs
+                          if d["status"] in ("taken_down", "rejected") and d["duration_days"] is not None]
+    avg_duration = round(sum(completed_durations) / len(completed_durations), 1) if completed_durations else 0
+
+    # Platform breakdown
+    plat_counts = {}
+    for d in docs:
+        plat_counts[d["platform"]] = plat_counts.get(d["platform"], 0) + 1
+    platforms = sorted([{"name": k, "value": v} for k, v in plat_counts.items()], key=lambda x: -x["value"])
+
+    # Category breakdown
+    cat_counts = {}
+    for d in docs:
+        cat_counts[d["category"]] = cat_counts.get(d["category"], 0) + 1
+    categories = sorted([{"name": k, "value": v} for k, v in cat_counts.items()], key=lambda x: -x["value"])
+
+    # Status breakdown
+    stat_counts = {s: 0 for s in TAKEDOWN_STATUSES}
+    for d in docs:
+        if d["status"] in stat_counts:
+            stat_counts[d["status"]] += 1
+    status_breakdown = [{"name": k, "value": v} for k, v in stat_counts.items()]
+
+    # Success rate
+    resolved_count = taken_down + rejected
+    success_rate = round((taken_down / resolved_count * 100)) if resolved_count else 0
+
+    # Trend last 14 days (submissions per day)
+    trend = []
+    for i in range(13, -1, -1):
+        day = (now_utc() - timedelta(days=i)).date().isoformat()
+        submissions = sum(1 for d in docs if (d.get("submitted_at") or "").startswith(day))
+        completions = sum(1 for d in docs if (d.get("completed_at") or "").startswith(day))
+        trend.append({"date": day[5:], "submitted": submissions, "completed": completions})
+
+    return {
+        "total": total,
+        "submitted": submitted_or_more,
+        "processed_by_komdigi": processed_by_komdigi,
+        "taken_down": taken_down,
+        "rejected": rejected,
+        "pending": pending,
+        "draft": draft,
+        "overdue": overdue,
+        "avg_duration_days": avg_duration,
+        "success_rate": success_rate,
+        "platforms": platforms,
+        "categories": categories,
+        "status_breakdown": status_breakdown,
+        "trend": trend,
+        "top_platform": platforms[0]["name"] if platforms else None,
+    }
+
+
+@api.get("/takedowns/dashboard/alerts")
+async def takedowns_alerts(_user: dict = Depends(get_current_user)):
+    alerts = []
+    docs = await db.takedowns.find({}, {"_id": 0}).to_list(5000)
+    docs = [_tk_enrich(d) for d in docs]
+
+    overdue = [d for d in docs if d["is_overdue"]]
+    if overdue:
+        alerts.append({
+            "id": "overdue-sla",
+            "level": "critical" if len(overdue) >= 20 else "high",
+            "title": "PERINGATAN BATAS WAKTU",
+            "message": f"{len(overdue)} laporan takedown melewati batas waktu penyelesaian ({SLA_DAYS} hari).",
+            "count": len(overdue),
+        })
+
+    # Platform surge (24h vs prior 24h) using submitted_at
+    now = now_utc()
+    day_ago = (now - timedelta(days=1)).isoformat()
+    two_day_ago = (now - timedelta(days=2)).isoformat()
+    plat_recent, plat_prev = {}, {}
+    for d in docs:
+        sub = d.get("submitted_at") or ""
+        if sub >= day_ago:
+            plat_recent[d["platform"]] = plat_recent.get(d["platform"], 0) + 1
+        elif sub >= two_day_ago:
+            plat_prev[d["platform"]] = plat_prev.get(d["platform"], 0) + 1
+
+    for plat, count in plat_recent.items():
+        prev = plat_prev.get(plat, 0)
+        if prev > 0 and count > prev:
+            pct = round(((count - prev) / prev) * 100)
+            if pct >= 30:
+                alerts.append({
+                    "id": f"surge-{plat}",
+                    "level": "high",
+                    "title": f"LONJAKAN LAPORAN — {plat.upper()}",
+                    "message": f"Peningkatan signifikan laporan konten ilegal pada platform {plat} sebesar {pct}% dalam 24 jam terakhir.",
+                    "count": count,
+                })
+        elif prev == 0 and count >= 5:
+            alerts.append({
+                "id": f"new-plat-{plat}",
+                "level": "medium",
+                "title": f"AKTIVITAS TINGGI — {plat.upper()}",
+                "message": f"Terdeteksi {count} laporan konten ilegal baru pada platform {plat} dalam 24 jam terakhir.",
+                "count": count,
+            })
+
+    return {"alerts": alerts, "count": len(alerts)}
+
+
+@api.get("/takedowns/{tk_id}")
+async def get_takedown(tk_id: str, _user: dict = Depends(get_current_user)):
+    doc = await db.takedowns.find_one({"id": tk_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Takedown not found")
+    return _tk_enrich(doc)
+
+
+@api.post("/takedowns")
+async def create_takedown(body: TakedownInput, user: dict = Depends(require_roles("super_admin", "analyst"))):
+    if body.status not in TAKEDOWN_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid status")
+    if body.category not in TAKEDOWN_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Invalid category")
+    doc = body.model_dump()
+    doc["id"] = str(uuid.uuid4())
+    doc["report_number"] = await _next_report_number()
+    ts = now_utc().isoformat()
+    doc["created_at"] = ts
+    doc["updated_at"] = ts
+    doc["created_by"] = user["email"]
+    doc["submitted_at"] = ts if body.status != "draft" else None
+    doc["completed_at"] = ts if body.status in ("taken_down", "rejected") else None
+    await db.takedowns.insert_one(doc)
+    return _tk_enrich(doc)
+
+
+@api.put("/takedowns/{tk_id}")
+async def update_takedown(tk_id: str, body: TakedownUpdate, _user: dict = Depends(require_roles("super_admin", "analyst"))):
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    if "status" in updates and updates["status"] not in TAKEDOWN_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid status")
+    if "category" in updates and updates["category"] not in TAKEDOWN_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Invalid category")
+    existing = await db.takedowns.find_one({"id": tk_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Takedown not found")
+
+    # Auto-manage submitted_at / completed_at based on status transition
+    if "status" in updates:
+        new_status = updates["status"]
+        old_status = existing.get("status")
+        if new_status != old_status:
+            if new_status != "draft" and not existing.get("submitted_at"):
+                updates["submitted_at"] = now_utc().isoformat()
+            if new_status in ("taken_down", "rejected"):
+                updates["completed_at"] = now_utc().isoformat()
+            elif new_status in ("submitted", "in_progress", "needs_retry", "draft"):
+                # Re-open: clear completed_at
+                updates["completed_at"] = None
+
+    updates["updated_at"] = now_utc().isoformat()
+    await db.takedowns.update_one({"id": tk_id}, {"$set": updates})
+    doc = await db.takedowns.find_one({"id": tk_id}, {"_id": 0})
+    return _tk_enrich(doc)
+
+
+@api.delete("/takedowns/{tk_id}")
+async def delete_takedown(tk_id: str, _user: dict = Depends(require_roles("super_admin", "analyst"))):
+    result = await db.takedowns.delete_one({"id": tk_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Takedown not found")
+    return {"ok": True}
+
+
 @api.get("/reference/options")
 async def reference_options():
     return {
@@ -456,6 +741,9 @@ async def reference_options():
         "severities": ["Critical", "High", "Medium", "Low"],
         "platforms": ["WhatsApp", "Instagram", "Facebook", "Email", "Website", "Telegram", "TikTok", "SMS"],
         "statuses": ["new", "investigating", "analysis", "resolved"],
+        "takedown_statuses": TAKEDOWN_STATUSES,
+        "takedown_categories": TAKEDOWN_CATEGORIES,
+        "takedown_platforms": TAKEDOWN_PLATFORMS,
     }
 
 # ---------- Executive Report ----------
@@ -673,6 +961,69 @@ async def seed_threats():
     await db.threats.insert_many(docs)
     logger.info(f"Seeded {len(docs)} threats")
 
+async def seed_takedowns():
+    count = await db.takedowns.count_documents({})
+    if count >= 40:
+        return
+    await db.takedowns.delete_many({})
+
+    reporters = ["Siber Polda Metro", "Siber Polda Jabar", "Siber Polda Jatim",
+                 "Direktorat Siber Bareskrim", "CSIRT-ID", "Reporter Independen"]
+    url_templates = {
+        "Judi Online": "https://slotgacor{n}.win",
+        "Pornografi": "https://xxxsite{n}.net",
+        "Penipuan": "https://tokopedia-promo{n}.co",
+        "Hoaks": "https://viral-news{n}.com",
+        "SARA": "https://post.example/sara-{n}",
+        "Radikalisme": "https://post.example/radikal-{n}",
+        "Kekerasan Anak": "https://tiktok.com/@user{n}/video/{n}",
+        "Pelanggaran HKI": "https://tokopedia.com/produk-palsu-{n}",
+        "Konten Ilegal Lainnya": "https://post.example/ilegal-{n}",
+    }
+    STATUS_WEIGHTS_TK = [1, 3, 5, 6, 2, 2]  # draft/submitted/in_progress/taken_down/rejected/needs_retry
+
+    docs = []
+    for i in range(1, 65):
+        cat = random.choice(TAKEDOWN_CATEGORIES)
+        plat = random.choice(TAKEDOWN_PLATFORMS)
+        status = random.choices(TAKEDOWN_STATUSES, weights=STATUS_WEIGHTS_TK)[0]
+
+        days_ago_created = random.choices(range(30), weights=[max(30 - x, 1) for x in range(30)])[0]
+        created_dt = now_utc() - timedelta(days=days_ago_created, hours=random.randint(0, 23))
+        created_iso = created_dt.isoformat()
+        report_no = f"TD-{created_dt.strftime('%Y%m%d')}-{i:03d}"
+
+        submitted_at = None
+        completed_at = None
+        if status != "draft":
+            submitted_at = (created_dt + timedelta(hours=random.randint(1, 12))).isoformat()
+        if status in ("taken_down", "rejected"):
+            # Completion between 1-14 days after submission
+            comp_dt = datetime.fromisoformat(submitted_at) + timedelta(days=random.randint(1, 14), hours=random.randint(0, 23))
+            comp_dt = min(comp_dt, now_utc())
+            completed_at = comp_dt.isoformat()
+
+        docs.append({
+            "id": str(uuid.uuid4()),
+            "report_number": report_no,
+            "reporter": random.choice(reporters),
+            "platform": plat,
+            "category": cat,
+            "content_url": url_templates.get(cat, "https://example.com/{n}").replace("{n}", str(random.randint(1000, 9999))),
+            "komdigi_ticket": f"KMDG-{random.randint(10000, 99999)}" if status != "draft" else "",
+            "description": f"Konten {cat.lower()} teridentifikasi di platform {plat} — perlu tindakan pemblokiran.",
+            "status": status,
+            "notes": "" if status != "rejected" else "Komdigi menolak: bukti tidak mencukupi.",
+            "submitted_at": submitted_at,
+            "completed_at": completed_at,
+            "created_at": created_iso,
+            "updated_at": created_iso,
+            "created_by": "system-seed",
+        })
+    await db.takedowns.insert_many(docs)
+    logger.info(f"Seeded {len(docs)} takedowns")
+
+
 async def create_indexes():
     await db.users.create_index("email", unique=True)
     await db.users.create_index("id")
@@ -683,12 +1034,17 @@ async def create_indexes():
     await db.timeline_events.create_index("created_at")
     await db.documents.create_index("id")
     await db.documents.create_index("threat_id")
+    await db.takedowns.create_index("id")
+    await db.takedowns.create_index("status")
+    await db.takedowns.create_index("platform")
+    await db.takedowns.create_index("created_at")
 
 @app.on_event("startup")
 async def startup():
     await create_indexes()
     await seed_users()
     await seed_threats()
+    await seed_takedowns()
     logger.info("CEID startup complete")
 
 @app.on_event("shutdown")
