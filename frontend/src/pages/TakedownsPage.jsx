@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Plus, Search, Filter, Trash2, Edit3, Download, X, Eye, Clock,
   AlertTriangle, CheckCircle2, XCircle, RefreshCw, FileText, ExternalLink,
-  ShieldCheck, Send, TrendingUp,
+  ShieldCheck, Send, TrendingUp, Upload, FileUp, FileCheck2,
 } from "lucide-react";
 import { toast } from "sonner";
-import api, { formatApiError } from "@/lib/api";
+import api, { API, formatApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -145,6 +145,12 @@ export default function TakedownsPage() {
 
   const [deleteId, setDeleteId] = useState(null);
 
+  // CSV Import state
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState(null);
+
   const load = async () => {
     setLoading(true);
     try {
@@ -216,17 +222,6 @@ export default function TakedownsPage() {
     setSaving(false);
   };
 
-  const doDelete = async () => {
-    try {
-      await api.delete(`/takedowns/${deleteId}`);
-      toast.success("Takedown dihapus");
-      setDeleteId(null);
-      load();
-    } catch (e) {
-      toast.error(formatApiError(e.response?.data?.detail) || "Gagal menghapus");
-    }
-  };
-
   const exportCsv = () => {
     const headers = ["No.Laporan", "Tanggal", "Pelapor", "Platform", "Kategori", "URL", "No.Komdigi", "Status", "Durasi(hari)"];
     const rows = filtered.map((t) => [
@@ -251,6 +246,88 @@ export default function TakedownsPage() {
     toast.success(`Exported ${filtered.length} records`);
   };
 
+  const doDelete = async () => {
+    try {
+      await api.delete(`/takedowns/${deleteId}`);
+      toast.success("Takedown dihapus");
+      setDeleteId(null);
+      load();
+    } catch (e) {
+      toast.error(formatApiError(e.response?.data?.detail) || "Gagal menghapus");
+    }
+  };
+
+  const openImport = () => {
+    setImportFile(null);
+    setImportResult(null);
+    setImportOpen(true);
+  };
+
+  const pickImportFile = (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    if (!f.name.toLowerCase().endsWith(".csv")) {
+      toast.error("File harus berformat .csv");
+      return;
+    }
+    if (f.size > 5 * 1024 * 1024) {
+      toast.error("File melebihi 5MB");
+      return;
+    }
+    setImportFile(f);
+    setImportResult(null);
+  };
+
+  const downloadTemplate = async () => {
+    try {
+      const token = localStorage.getItem("ceid_token");
+      const r = await fetch(`${API}/takedowns/template`, {
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: "include",
+      });
+      if (!r.ok) throw new Error("Gagal");
+      const blob = await r.blob();
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = u;
+      a.download = "ceid-takedowns-template.csv";
+      a.click();
+      URL.revokeObjectURL(u);
+      toast.success("Template diunduh");
+    } catch {
+      toast.error("Gagal mengunduh template");
+    }
+  };
+
+  const doImport = async (dryRun = false) => {
+    if (!importFile) return;
+    setImporting(true);
+    setImportResult(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", importFile);
+      fd.append("dry_run", dryRun ? "true" : "false");
+      const { data } = await api.post("/takedowns/import", fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      setImportResult(data);
+      if (!dryRun) {
+        if (data.created > 0) {
+          toast.success(`${data.created} data berhasil diimpor`);
+          load();
+        }
+        if (data.skipped > 0) {
+          toast.warning(`${data.skipped} baris di-skip karena error`);
+        }
+      } else {
+        toast.info(`Validasi: ${data.valid_count} valid, ${data.skipped} error`);
+      }
+    } catch (e) {
+      toast.error(formatApiError(e.response?.data?.detail) || "Gagal import");
+    }
+    setImporting(false);
+  };
+
   return (
     <div className="space-y-4" data-testid="takedowns-page">
       {/* Header */}
@@ -270,6 +347,16 @@ export default function TakedownsPage() {
           >
             <Download className="w-4 h-4 mr-1.5" /> Export CSV
           </Button>
+          {canEdit && (
+            <Button
+              data-testid="tk-import-btn"
+              onClick={openImport}
+              variant="outline"
+              className="mono text-xs uppercase tracking-widest border-cyan-500/40 bg-cyan-500/5 hover:bg-cyan-500/10 text-cyan-300"
+            >
+              <FileUp className="w-4 h-4 mr-1.5" /> Import CSV
+            </Button>
+          )}
           {canEdit && (
             <Button
               data-testid="tk-add-btn"
@@ -569,9 +656,162 @@ export default function TakedownsPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Import CSV Dialog */}
+      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+        <DialogContent className="bg-slate-900 border-slate-800 max-w-2xl" data-testid="tk-import-dialog">
+          <DialogHeader>
+            <DialogTitle className="mono uppercase tracking-widest text-cyan-400 text-sm flex items-center gap-2">
+              <FileUp className="w-4 h-4" /> Import Takedowns dari CSV
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            {/* Instructions + template */}
+            <div className="border border-slate-800 bg-slate-950/60 rounded p-3">
+              <div className="mono text-[10px] uppercase tracking-widest text-cyan-400 mb-2">Format CSV</div>
+              <div className="text-xs text-slate-400 space-y-1">
+                <div>
+                  <span className="mono text-slate-300">Kolom wajib:</span>{" "}
+                  <span className="mono text-cyan-400">reporter, platform, category, content_url</span>
+                </div>
+                <div>
+                  <span className="mono text-slate-300">Kolom opsional:</span>{" "}
+                  <span className="mono text-slate-500">komdigi_ticket, status, description, notes</span>
+                </div>
+                <div className="mono text-[10px] text-slate-500 mt-2">
+                  Status default: <span className="text-slate-300">draft</span> · Encoding: UTF-8 · Max 5MB
+                </div>
+              </div>
+              <button
+                data-testid="tk-download-template-btn"
+                onClick={downloadTemplate}
+                className="mt-3 mono text-[11px] uppercase tracking-widest text-cyan-400 hover:text-cyan-300 flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Unduh Template CSV
+              </button>
+            </div>
+
+            {/* File picker */}
+            <div>
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                onChange={pickImportFile}
+                className="hidden"
+                id="tk-import-file-input"
+                data-testid="tk-import-file-input"
+              />
+              {!importFile ? (
+                <label
+                  htmlFor="tk-import-file-input"
+                  data-testid="tk-import-pick-file"
+                  className="w-full border border-dashed border-slate-700 hover:border-cyan-500/50 rounded p-6 text-slate-400 hover:text-cyan-400 flex flex-col items-center gap-2 cursor-pointer mono text-xs"
+                >
+                  <Upload className="w-8 h-8" />
+                  <span className="uppercase tracking-widest">Klik untuk pilih file CSV</span>
+                  <span className="text-[10px] text-slate-500">atau tarik file ke sini</span>
+                </label>
+              ) : (
+                <div className="border border-slate-800 bg-slate-950/60 rounded p-3 flex items-center gap-3">
+                  <FileCheck2 className="w-6 h-6 text-cyan-400 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="mono text-sm text-slate-100 truncate">{importFile.name}</div>
+                    <div className="mono text-[10px] text-slate-500">
+                      {(importFile.size / 1024).toFixed(1)} KB
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => { setImportFile(null); setImportResult(null); }}
+                    data-testid="tk-import-clear-file"
+                    className="text-slate-500 hover:text-red-400"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Import results */}
+            {importResult && (
+              <div data-testid="tk-import-result" className="border border-slate-800 rounded overflow-hidden">
+                <div className="grid grid-cols-3 divide-x divide-slate-800">
+                  <div className="p-3 bg-emerald-500/5">
+                    <div className="mono text-[10px] uppercase tracking-widest text-slate-400">Valid</div>
+                    <div className="mono text-2xl font-bold text-emerald-400 mt-1">{importResult.valid_count}</div>
+                  </div>
+                  <div className="p-3 bg-red-500/5">
+                    <div className="mono text-[10px] uppercase tracking-widest text-slate-400">Skipped</div>
+                    <div className="mono text-2xl font-bold text-red-400 mt-1">{importResult.skipped}</div>
+                  </div>
+                  <div className="p-3 bg-cyan-500/5">
+                    <div className="mono text-[10px] uppercase tracking-widest text-slate-400">
+                      {importResult.dry_run ? "Preview" : "Imported"}
+                    </div>
+                    <div className="mono text-2xl font-bold text-cyan-400 mt-1">
+                      {importResult.dry_run ? "—" : importResult.created}
+                    </div>
+                  </div>
+                </div>
+
+                {importResult.errors && importResult.errors.length > 0 && (
+                  <div className="border-t border-slate-800 bg-slate-950/60 max-h-48 overflow-y-auto">
+                    <div className="p-2 mono text-[10px] uppercase tracking-widest text-red-400 bg-red-500/5 border-b border-slate-800">
+                      Detail Error ({importResult.total_errors})
+                    </div>
+                    <div className="p-3 space-y-2">
+                      {importResult.errors.map((err, i) => (
+                        <div key={i} className="border-l-2 border-red-500/50 pl-3 py-1">
+                          <div className="mono text-[10px] text-slate-500">
+                            Baris <span className="text-red-400 font-bold">{err.row}</span>
+                            {err.reporter && <> · {err.reporter}</>}
+                          </div>
+                          {err.errors.map((e, j) => (
+                            <div key={j} className="mono text-xs text-red-300 mt-0.5">• {e}</div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setImportOpen(false)}
+              className="mono text-xs uppercase tracking-widest text-slate-400"
+            >
+              Tutup
+            </Button>
+            <Button
+              type="button"
+              data-testid="tk-import-validate-btn"
+              onClick={() => doImport(true)}
+              disabled={!importFile || importing}
+              variant="outline"
+              className="mono text-xs uppercase tracking-widest border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200"
+            >
+              Validasi (Dry Run)
+            </Button>
+            <Button
+              type="button"
+              data-testid="tk-import-submit-btn"
+              onClick={() => doImport(false)}
+              disabled={!importFile || importing}
+              className="mono text-xs uppercase tracking-widest bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+            >
+              {importing ? "Importing..." : "Import Data"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Delete confirmation */}
-      <AlertDialog open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)}>
-        <AlertDialogContent className="bg-slate-900 border-slate-800">
+      <AlertDialog open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)}>        <AlertDialogContent className="bg-slate-900 border-slate-800">
           <AlertDialogHeader>
             <AlertDialogTitle className="mono uppercase tracking-widest text-red-400">Hapus Pengajuan Takedown?</AlertDialogTitle>
             <AlertDialogDescription className="text-slate-400">

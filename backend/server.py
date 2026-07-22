@@ -13,6 +13,8 @@ from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 
 import base64
+import csv
+import io
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, Query, UploadFile, File, Form
 from fastapi.responses import Response as FastAPIResponse
 from starlette.middleware.cors import CORSMiddleware
@@ -664,6 +666,147 @@ async def takedowns_alerts(_user: dict = Depends(get_current_user)):
             })
 
     return {"alerts": alerts, "count": len(alerts)}
+
+
+TAKEDOWN_CSV_HEADERS = ["reporter", "platform", "category", "content_url",
+                        "komdigi_ticket", "status", "description", "notes"]
+
+
+@api.get("/takedowns/template")
+async def takedowns_csv_template(_user: dict = Depends(get_current_user)):
+    """Return a CSV template for bulk upload."""
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(TAKEDOWN_CSV_HEADERS)
+    writer.writerow([
+        "Siber Polda Metro", "TikTok", "Judi Online",
+        "https://tiktok.com/@user/video/12345", "KMDG-99001",
+        "submitted", "Konten judi online terdeteksi", "Prioritas tinggi"
+    ])
+    writer.writerow([
+        "CSIRT-ID", "Instagram", "Penipuan",
+        "https://instagram.com/p/abc123", "",
+        "draft", "Akun penipuan investasi", ""
+    ])
+    return FastAPIResponse(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="ceid-takedowns-template.csv"'},
+    )
+
+
+@api.post("/takedowns/import")
+async def import_takedowns_csv(
+    file: UploadFile = File(...),
+    dry_run: bool = Form(False),
+    user: dict = Depends(require_roles("super_admin", "analyst")),
+):
+    """Bulk import takedowns from CSV. If dry_run=true, only validate."""
+    if not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="File harus berformat .csv")
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File melebihi 5MB")
+    if len(raw) == 0:
+        raise HTTPException(status_code=400, detail="File kosong")
+
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            text = raw.decode("latin-1")
+        except Exception:
+            raise HTTPException(status_code=400, detail="Encoding file tidak didukung (gunakan UTF-8)")
+
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="CSV tidak memiliki header")
+
+    required = {"reporter", "platform", "category", "content_url"}
+    header_set = {h.strip() for h in reader.fieldnames}
+    missing = required - header_set
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Kolom wajib hilang: {', '.join(sorted(missing))}. Wajib: {', '.join(sorted(required))}"
+        )
+
+    errors = []
+    valid_docs = []
+    now_iso = now_utc().isoformat()
+
+    for row_idx, raw_row in enumerate(reader, start=2):
+        row = {k.strip(): (v or "").strip() for k, v in raw_row.items() if k}
+        row_errors = []
+
+        reporter = row.get("reporter", "")
+        platform = row.get("platform", "")
+        category = row.get("category", "")
+        content_url = row.get("content_url", "")
+        komdigi_ticket = row.get("komdigi_ticket", "")
+        status = row.get("status", "draft") or "draft"
+        description = row.get("description", "")
+        notes = row.get("notes", "")
+
+        if not reporter:
+            row_errors.append("reporter wajib diisi")
+        if not platform:
+            row_errors.append("platform wajib diisi")
+        elif platform not in TAKEDOWN_PLATFORMS:
+            row_errors.append(f"platform '{platform}' tidak dikenal")
+        if not category:
+            row_errors.append("category wajib diisi")
+        elif category not in TAKEDOWN_CATEGORIES:
+            row_errors.append(f"category '{category}' tidak valid")
+        if not content_url:
+            row_errors.append("content_url wajib diisi")
+        elif not (content_url.startswith("http://") or content_url.startswith("https://")):
+            row_errors.append("content_url harus dimulai dengan http:// atau https://")
+        if status not in TAKEDOWN_STATUSES:
+            row_errors.append(f"status '{status}' tidak valid")
+
+        if row_errors:
+            errors.append({"row": row_idx, "reporter": reporter, "url": content_url, "errors": row_errors})
+            continue
+
+        valid_docs.append({
+            "id": str(uuid.uuid4()),
+            "report_number": None,
+            "reporter": reporter,
+            "platform": platform,
+            "category": category,
+            "content_url": content_url,
+            "komdigi_ticket": komdigi_ticket,
+            "description": description,
+            "notes": notes,
+            "status": status,
+            "submitted_at": now_iso if status != "draft" else None,
+            "completed_at": now_iso if status in ("taken_down", "rejected") else None,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+            "created_by": user["email"],
+        })
+
+    if not valid_docs and not errors:
+        raise HTTPException(status_code=400, detail="Tidak ada baris data yang ditemukan")
+
+    created = 0
+    if valid_docs and not dry_run:
+        prefix = f"TD-{now_utc().strftime('%Y%m%d')}-"
+        existing = await db.takedowns.count_documents({"report_number": {"$regex": f"^{prefix}"}})
+        for i, doc in enumerate(valid_docs):
+            doc["report_number"] = f"{prefix}{existing + i + 1:03d}"
+        await db.takedowns.insert_many(valid_docs)
+        created = len(valid_docs)
+
+    return {
+        "created": created,
+        "valid_count": len(valid_docs),
+        "skipped": len(errors),
+        "errors": errors[:50],
+        "total_errors": len(errors),
+        "dry_run": dry_run,
+    }
 
 
 @api.get("/takedowns/{tk_id}")

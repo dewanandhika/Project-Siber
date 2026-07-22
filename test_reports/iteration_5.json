@@ -1,0 +1,45 @@
+{
+  "summary": "Phase 2 iteration 4 (Cyber Takedown CSV Import/Template) full E2E testing. Added /app/backend/tests/test_phase2_iter4_import.py with 23 new pytest cases — ALL PASS. Combined suite now 107/107 passing (84 prior + 23 new). Backend coverage: (1) GET /api/takedowns/template returns text/csv with attachment 'ceid-takedowns-template.csv' + 8-column header + 2 sample rows; (2) POST /api/takedowns/import dry_run=true validates but creates 0; (3) real import creates rows with sequential TD-YYYYMMDD-NNN report_numbers, sets submitted_at when status != draft, sets completed_at when status in (taken_down, rejected); (4) row-level validation errors for missing reporter / invalid platform enum / invalid category enum / invalid status enum / malformed URL (not http/https); (5) file-level errors — non-CSV 400, >5MB 413, empty 400, missing required headers 400 with clear detail; (6) encoding — UTF-8 BOM + latin-1 both parsed; (7) RBAC — analyst 200, admin 200, executive 403, unauthenticated 401; (8) route ordering — /template and /import literal routes are NOT shadowed by /{id} (both return CSV/200, not 404). Frontend E2E via Playwright as analyst: Import CSV button visible → opens tk-import-dialog → Unduh Template CSV triggers download 'ceid-takedowns-template.csv' → File picker accepts .csv, shows tk-import-clear-file to reset → Validate (dry run) shows Valid=2, Skipped=1, Preview=—, error detail 'Baris 4 · TEST_UI_Bad' with bullet list of 2 errors (platform 'MySpace' tidak dikenal, content_url harus dimulai dengan http:// atau https://) → Real Import submit shows Imported=2, KPI Total Pengajuan increased by exactly 2 (66→68). Executive RBAC verified with fresh session: tk-import-btn hidden (0), tk-add-btn hidden (0), tk-export-btn still visible (1, read-only export allowed).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_phase2_iter4_import.py",
+    "/app/test_reports/pytest/phase2_iter4_import.xml",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py has grown to 1210 lines. The import route + TAKEDOWN_CSV_HEADERS + template + validation loop adds ~140 lines to the takedowns block. Consider extracting a routers/takedowns.py + services/takedown_import.py.",
+    "TakedownsPage.jsx is now 836 lines (from 596). The import dialog + handlers add ~240 lines to an already-monolithic file. Extract components: TakedownImportDialog, useTakedownImport hook, downloadTemplate util.",
+    "import_takedowns_csv reads the entire file into memory (raw = await file.read()) before decoding. For a 5MB CSV this is fine, but if the limit is raised, prefer streaming with SpooledTemporaryFile. Content-length check is done AFTER read — good enough for 5MB but wasteful for larger files.",
+    "The 5MB limit is enforced AFTER buffering the whole file. A truly malicious client could still send >5MB and we'd still receive it. Consider adding a request-size guard in the ASGI/starlette middleware level as defense-in-depth.",
+    "The report_number sequencing in import uses count_documents+regex then i+existing+1 — NOT atomic across concurrent imports (same race as _next_report_number for single-create). Two simultaneous imports at the same second could collide. Consider a shared counter collection or MongoDB findOneAndUpdate on a sequence doc.",
+    "downloadTemplate in TakedownsPage.jsx uses fetch() with `credentials: 'include'` AND Bearer token — this is fine but inconsistent with the rest of the file which uses `api` (axios). Consider adding an api.download() helper that handles blob responses uniformly.",
+    "Frontend accepts .csv extension only — a file named 'malicious.csv' but with actual JSON/binary content would still be rejected server-side by header/encoding validation, which is defense-in-depth. Good.",
+    "The Executive user still sees Export CSV button — confirmed with product spec 'export is a read operation, kept intentionally'. No change needed but explicit doc comment would help future maintainers.",
+    "csv.DictReader on the raw text works but does not gracefully report malformed CSV (e.g. unbalanced quotes) — it silently skips. Consider try/except around the read loop with a friendly 400 for parse errors.",
+    "Import handler decodes UTF-8-sig then latin-1 as fallback — latin-1 has NO decode errors on ANY byte sequence, so 'unsupported encoding' branch is unreachable. This is functionally OK but the error message is misleading. Consider utf-8 + cp1252 + latin-1 ladder, or accept the current behavior explicitly."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_phase2_iter4_import.py (new, 23 tests)",
+    "/app/test_reports/pytest/phase2_iter4_import.xml (junit output)",
+    "/app/test_reports/pytest/pytest_results.xml (combined all-suite junit)"
+  ],
+  "success_rate": {
+    "backend": "100% (23/23 new + 84/84 prior = 107/107 total)",
+    "frontend": "100% (analyst import happy path + validation errors + KPI refresh + executive RBAC all verified)"
+  },
+  "test_credentials": "admin@ceid.id/Admin@2026, analyst@ceid.id/Analyst@2026, executive@ceid.id/Executive@2026 — all verified working",
+  "seed_data_creation": "None permanent. Backend tests use TEST_*/TEST_Imp*/TEST_UI_* prefixes and self-clean via DELETE. Frontend E2E imports 2 TEST_UI_* rows then cleans them via API. Verified: 0 leftover TEST_* rows after run.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Phase 2 iter 4 (CSV Import) fully working. Endpoints: GET /api/takedowns/template (auth required, returns CSV with 8 cols + 2 samples), POST /api/takedowns/import (multipart file + dry_run form field, analyst+admin only). Route ordering is CRITICAL — literal routes /template and /import MUST be declared BEFORE /{tk_id} in server.py, which they currently are (lines 675 and 698 before 812). Frontend Dialog test IDs: tk-import-btn, tk-import-dialog, tk-download-template-btn, tk-import-file-input (hidden), tk-import-pick-file (label), tk-import-clear-file, tk-import-validate-btn (dry run), tk-import-submit-btn (real), tk-import-result. Error rows show 'Baris N · reporter_name' with • bullet list. Any future refactor of TakedownsPage.jsx (836 lines) must preserve these test IDs.",
+  "rca_of_the_issue": "No bugs found. Two initial test failures were TEST-side issues (5MB body was 4.89MB; leftover data from prior partial run) — fixed by increasing test row size to 500B*8*3000 ≈ 12MB and switching persistence assertion to look up TEST_* prefix instead of raw count. Both re-ran clean."
+}
