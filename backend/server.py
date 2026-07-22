@@ -670,6 +670,49 @@ async def takedowns_alerts(_user: dict = Depends(get_current_user)):
 
 TAKEDOWN_CSV_HEADERS = ["reporter", "platform", "category", "content_url",
                         "komdigi_ticket", "status", "description", "notes"]
+TAKEDOWN_SAMPLE_ROWS = [
+    ["Siber Polda Metro", "TikTok", "Judi Online",
+     "https://tiktok.com/@user/video/12345", "KMDG-99001",
+     "submitted", "Konten judi online terdeteksi", "Prioritas tinggi"],
+    ["CSIRT-ID", "Instagram", "Penipuan",
+     "https://instagram.com/p/abc123", "",
+     "draft", "Akun penipuan investasi", ""],
+]
+
+
+def _parse_xlsx(raw: bytes) -> tuple[list[str], list[dict]]:
+    """Parse XLSX bytes → (headers, rows). Rows are DictReader-style."""
+    try:
+        from openpyxl import load_workbook
+    except ImportError:
+        raise HTTPException(status_code=500, detail="openpyxl not installed")
+    try:
+        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"File XLSX tidak valid: {str(e)[:100]}")
+    ws = wb.active
+    if ws is None:
+        raise HTTPException(status_code=400, detail="Workbook kosong")
+    rows_iter = ws.iter_rows(values_only=True)
+    try:
+        header_row = next(rows_iter)
+    except StopIteration:
+        raise HTTPException(status_code=400, detail="XLSX tidak memiliki header")
+    headers = [str(h).strip() if h is not None else "" for h in header_row]
+    if not any(headers):
+        raise HTTPException(status_code=400, detail="XLSX tidak memiliki header")
+    rows = []
+    for r in rows_iter:
+        if r is None or all(v is None or (isinstance(v, str) and not v.strip()) for v in r):
+            continue
+        row_dict = {}
+        for i, val in enumerate(r):
+            if i >= len(headers) or not headers[i]:
+                continue
+            row_dict[headers[i]] = "" if val is None else str(val).strip()
+        rows.append(row_dict)
+    wb.close()
+    return headers, rows
 
 
 @api.get("/takedowns/template")
@@ -678,16 +721,8 @@ async def takedowns_csv_template(_user: dict = Depends(get_current_user)):
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(TAKEDOWN_CSV_HEADERS)
-    writer.writerow([
-        "Siber Polda Metro", "TikTok", "Judi Online",
-        "https://tiktok.com/@user/video/12345", "KMDG-99001",
-        "submitted", "Konten judi online terdeteksi", "Prioritas tinggi"
-    ])
-    writer.writerow([
-        "CSIRT-ID", "Instagram", "Penipuan",
-        "https://instagram.com/p/abc123", "",
-        "draft", "Akun penipuan investasi", ""
-    ])
+    for row in TAKEDOWN_SAMPLE_ROWS:
+        writer.writerow(row)
     return FastAPIResponse(
         content=output.getvalue(),
         media_type="text/csv",
@@ -695,35 +730,81 @@ async def takedowns_csv_template(_user: dict = Depends(get_current_user)):
     )
 
 
+@api.get("/takedowns/template-xlsx")
+async def takedowns_xlsx_template(_user: dict = Depends(get_current_user)):
+    """Return an XLSX template for bulk upload."""
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment
+    except ImportError:
+        raise HTTPException(status_code=500, detail="openpyxl not installed")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Takedowns"
+    # Header row styling
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    for col_idx, h in enumerate(TAKEDOWN_CSV_HEADERS, 1):
+        cell = ws.cell(row=1, column=col_idx, value=h)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="left", vertical="center")
+    # Sample rows
+    for row_idx, row in enumerate(TAKEDOWN_SAMPLE_ROWS, 2):
+        for col_idx, val in enumerate(row, 1):
+            ws.cell(row=row_idx, column=col_idx, value=val)
+    # Column widths
+    widths = [20, 14, 20, 45, 18, 14, 40, 30]
+    for col_idx, w in enumerate(widths, 1):
+        ws.column_dimensions[chr(64 + col_idx)].width = w
+    ws.freeze_panes = "A2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return FastAPIResponse(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="ceid-takedowns-template.xlsx"'},
+    )
+
+
 @api.post("/takedowns/import")
-async def import_takedowns_csv(
+async def import_takedowns(
     file: UploadFile = File(...),
     dry_run: bool = Form(False),
     user: dict = Depends(require_roles("super_admin", "analyst")),
 ):
-    """Bulk import takedowns from CSV. If dry_run=true, only validate."""
-    if not file.filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="File harus berformat .csv")
+    """Bulk import takedowns from CSV or XLSX. If dry_run=true, only validate."""
+    filename_lower = (file.filename or "").lower()
+    if not (filename_lower.endswith(".csv") or filename_lower.endswith(".xlsx")):
+        raise HTTPException(status_code=400, detail="File harus berformat .csv atau .xlsx")
     raw = await file.read()
-    if len(raw) > 5 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="File melebihi 5MB")
+    if len(raw) > 10 * 1024 * 1024:  # 10MB for xlsx
+        raise HTTPException(status_code=413, detail="File melebihi 10MB")
     if len(raw) == 0:
         raise HTTPException(status_code=400, detail="File kosong")
 
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        try:
-            text = raw.decode("latin-1")
-        except Exception:
-            raise HTTPException(status_code=400, detail="Encoding file tidak didukung (gunakan UTF-8)")
+    is_xlsx = filename_lower.endswith(".xlsx")
 
-    reader = csv.DictReader(io.StringIO(text))
-    if not reader.fieldnames:
-        raise HTTPException(status_code=400, detail="CSV tidak memiliki header")
+    if is_xlsx:
+        fieldnames, raw_rows = _parse_xlsx(raw)
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            try:
+                text = raw.decode("latin-1")
+            except Exception:
+                raise HTTPException(status_code=400, detail="Encoding file tidak didukung (gunakan UTF-8)")
+        reader = csv.DictReader(io.StringIO(text))
+        fieldnames = reader.fieldnames or []
+        raw_rows = list(reader)
+
+    if not fieldnames:
+        raise HTTPException(status_code=400, detail="File tidak memiliki header")
 
     required = {"reporter", "platform", "category", "content_url"}
-    header_set = {h.strip() for h in reader.fieldnames}
+    header_set = {h.strip() for h in fieldnames if h}
     missing = required - header_set
     if missing:
         raise HTTPException(
@@ -735,8 +816,9 @@ async def import_takedowns_csv(
     valid_docs = []
     now_iso = now_utc().isoformat()
 
-    for row_idx, raw_row in enumerate(reader, start=2):
-        row = {k.strip(): (v or "").strip() for k, v in raw_row.items() if k}
+    for row_idx, raw_row in enumerate(raw_rows, start=2):
+        row = {(k.strip() if k else ""): (str(v).strip() if v is not None else "")
+               for k, v in raw_row.items() if k}
         row_errors = []
 
         reporter = row.get("reporter", "")
@@ -806,6 +888,7 @@ async def import_takedowns_csv(
         "errors": errors[:50],
         "total_errors": len(errors),
         "dry_run": dry_run,
+        "file_type": "xlsx" if is_xlsx else "csv",
     }
 
 

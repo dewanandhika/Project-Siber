@@ -266,22 +266,24 @@ export default function TakedownsPage() {
   const pickImportFile = (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    if (!f.name.toLowerCase().endsWith(".csv")) {
-      toast.error("File harus berformat .csv");
+    const lower = f.name.toLowerCase();
+    if (!lower.endsWith(".csv") && !lower.endsWith(".xlsx")) {
+      toast.error("File harus berformat .csv atau .xlsx");
       return;
     }
-    if (f.size > 5 * 1024 * 1024) {
-      toast.error("File melebihi 5MB");
+    if (f.size > 10 * 1024 * 1024) {
+      toast.error("File melebihi 10MB");
       return;
     }
     setImportFile(f);
     setImportResult(null);
   };
 
-  const downloadTemplate = async () => {
+  const downloadTemplate = async (format = "csv") => {
     try {
       const token = localStorage.getItem("ceid_token");
-      const r = await fetch(`${API}/takedowns/template`, {
+      const endpoint = format === "xlsx" ? "/takedowns/template-xlsx" : "/takedowns/template";
+      const r = await fetch(`${API}${endpoint}`, {
         headers: { Authorization: `Bearer ${token}` },
         credentials: "include",
       });
@@ -290,10 +292,10 @@ export default function TakedownsPage() {
       const u = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = u;
-      a.download = "ceid-takedowns-template.csv";
+      a.download = `ceid-takedowns-template.${format}`;
       a.click();
       URL.revokeObjectURL(u);
-      toast.success("Template diunduh");
+      toast.success(`Template ${format.toUpperCase()} diunduh`);
     } catch {
       toast.error("Gagal mengunduh template");
     }
@@ -354,7 +356,7 @@ export default function TakedownsPage() {
               variant="outline"
               className="mono text-xs uppercase tracking-widest border-cyan-500/40 bg-cyan-500/5 hover:bg-cyan-500/10 text-cyan-300"
             >
-              <FileUp className="w-4 h-4 mr-1.5" /> Import CSV
+              <FileUp className="w-4 h-4 mr-1.5" /> Import CSV/Excel
             </Button>
           )}
           {canEdit && (
@@ -661,15 +663,20 @@ export default function TakedownsPage() {
         <DialogContent className="bg-slate-900 border-slate-800 max-w-2xl w-[95vw] sm:w-full max-h-[90vh] overflow-y-auto" data-testid="tk-import-dialog">
           <DialogHeader>
             <DialogTitle className="mono uppercase tracking-widest text-cyan-400 text-sm flex items-center gap-2">
-              <FileUp className="w-4 h-4" /> Import Takedowns dari CSV
+              <FileUp className="w-4 h-4" /> Import Takedowns dari CSV atau Excel
             </DialogTitle>
           </DialogHeader>
 
           <div className="space-y-4">
             {/* Instructions + template */}
             <div className="border border-slate-800 bg-slate-950/60 rounded p-3">
-              <div className="mono text-[10px] uppercase tracking-widest text-cyan-400 mb-2">Format CSV</div>
+              <div className="mono text-[10px] uppercase tracking-widest text-cyan-400 mb-2">Format File</div>
               <div className="text-xs text-slate-400 space-y-1">
+                <div>
+                  <span className="mono text-slate-300">Diterima:</span>{" "}
+                  <span className="mono text-cyan-400">.csv, .xlsx</span>
+                  <span className="mono text-slate-500"> (max 10MB)</span>
+                </div>
                 <div>
                   <span className="mono text-slate-300">Kolom wajib:</span>{" "}
                   <span className="mono text-cyan-400">reporter, platform, category, content_url</span>
@@ -679,24 +686,34 @@ export default function TakedownsPage() {
                   <span className="mono text-slate-500">komdigi_ticket, status, description, notes</span>
                 </div>
                 <div className="mono text-[10px] text-slate-500 mt-2">
-                  Status default: <span className="text-slate-300">draft</span> · Encoding: UTF-8 · Max 5MB
+                  Status default: <span className="text-slate-300">draft</span> · Encoding CSV: UTF-8
                 </div>
               </div>
-              <button
-                data-testid="tk-download-template-btn"
-                onClick={downloadTemplate}
-                className="mt-3 mono text-[11px] uppercase tracking-widest text-cyan-400 hover:text-cyan-300 flex items-center gap-1.5"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Unduh Template CSV
-              </button>
+              <div className="mt-3 flex flex-wrap gap-3">
+                <button
+                  data-testid="tk-download-template-btn"
+                  onClick={() => downloadTemplate("csv")}
+                  className="mono text-[11px] uppercase tracking-widest text-cyan-400 hover:text-cyan-300 flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Template CSV
+                </button>
+                <button
+                  data-testid="tk-download-template-xlsx-btn"
+                  onClick={() => downloadTemplate("xlsx")}
+                  className="mono text-[11px] uppercase tracking-widest text-emerald-400 hover:text-emerald-300 flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Template Excel (.xlsx)
+                </button>
+              </div>
             </div>
 
             {/* File picker */}
             <div>
               <input
                 type="file"
-                accept=".csv,text/csv"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 onChange={pickImportFile}
                 className="hidden"
                 id="tk-import-file-input"
@@ -709,8 +726,8 @@ export default function TakedownsPage() {
                   className="w-full border border-dashed border-slate-700 hover:border-cyan-500/50 rounded p-6 text-slate-400 hover:text-cyan-400 flex flex-col items-center gap-2 cursor-pointer mono text-xs"
                 >
                   <Upload className="w-8 h-8" />
-                  <span className="uppercase tracking-widest">Klik untuk pilih file CSV</span>
-                  <span className="text-[10px] text-slate-500">atau tarik file ke sini</span>
+                  <span className="uppercase tracking-widest text-center">Klik untuk pilih file CSV atau Excel</span>
+                  <span className="text-[10px] text-slate-500">.csv, .xlsx · max 10MB</span>
                 </label>
               ) : (
                 <div className="border border-slate-800 bg-slate-950/60 rounded p-3 flex items-center gap-3">
@@ -718,7 +735,7 @@ export default function TakedownsPage() {
                   <div className="flex-1 min-w-0">
                     <div className="mono text-sm text-slate-100 truncate">{importFile.name}</div>
                     <div className="mono text-[10px] text-slate-500">
-                      {(importFile.size / 1024).toFixed(1)} KB
+                      {(importFile.size / 1024).toFixed(1)} KB · {importFile.name.toLowerCase().endsWith(".xlsx") ? "Excel" : "CSV"}
                     </div>
                   </div>
                   <button

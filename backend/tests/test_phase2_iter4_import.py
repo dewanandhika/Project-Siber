@@ -312,14 +312,14 @@ class TestImportFileErrors:
         assert r.status_code == 400
         assert "csv" in r.json().get("detail", "").lower()
 
-    def test_reject_over_5mb_413(self, admin_token):
-        # Build > 5MB body: valid header + many big rows
+    def test_reject_over_10mb_413(self, admin_token):
+        # Import size limit raised to 10MB in Phase 2 iter 6 (XLSX support).
         big_val = "x" * 500  # 500 bytes per cell
         rows = [[big_val, "TikTok", "Judi Online",
                  f"https://example.com/{i}", big_val, "draft", big_val, big_val]
-                for i in range(3000)]  # ~ 3000 * 8 * 500 = 12MB > 5MB
+                for i in range(6000)]  # ~ 6000 * 8 * 500 = 24MB > 10MB
         csv_data = _build_csv(rows)
-        assert len(csv_data.encode()) > 5 * 1024 * 1024
+        assert len(csv_data.encode()) > 10 * 1024 * 1024
         files = {"file": ("big.csv", csv_data, "text/csv")}
         r = requests.post(f"{API}/takedowns/import",
                           headers=H(admin_token), files=files, data={"dry_run": "true"})

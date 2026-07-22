@@ -1,0 +1,47 @@
+{
+  "summary": "Phase 2 iter 6 — Takedown XLSX (Excel) Import & Template — full E2E testing complete. Added /app/backend/tests/test_phase2_iter6_xlsx.py (20 pytest cases — ALL PASS). Combined regression suite now 127/127 passing (107 prior + 20 new). Backend coverage: (1) GET /api/takedowns/template-xlsx returns XLSX (application/vnd.openxmlformats..., PK\\x03\\x04 zip signature, filename ceid-takedowns-template.xlsx); (2) openpyxl-verified — sheet 'Takedowns', 8 headers = TAKEDOWN_CSV_HEADERS, 2 sample rows with valid URLs; (3) styling verified — freeze_panes='A2', all 8 column widths set, header row bold white (FFFFFF) on dark bg (0F172A); (4) POST /api/takedowns/import accepts .xlsx with file_type='xlsx' in response; dry_run creates 0 valid_count=N; real import writes rows + auto TD-YYYYMMDD-NNN report_number + correct submitted_at/completed_at derivation; (5) mixed valid/invalid XLSX returns partial success with correct row indices in errors[]; (6) missing required column headers → 400 listing missing column; (7) empty middle rows are gracefully skipped; (8) int/float/bool cell values coerced to string (99001 int, 12.5 float, True bool all round-trip as str via /api/takedowns GET); (9) non-XLSX binary (PDF renamed .xlsx) → 400 'File XLSX tidak valid'; plain text renamed .xlsx → 400; .txt/.doc → 400 with 'File harus berformat .csv atau .xlsx'; (10) 10MB limit enforced for both CSV (>10MB → 413) and XLSX (>10MB padded → 413); (11) RBAC — analyst 200, admin 200, executive 403; auth required 401; (12) CSV regression — CSV import returns file_type='csv', CSV template still returns text/csv. Also updated legacy /app/backend/tests/test_phase2_iter4_import.py::test_reject_over_5mb_413 → test_reject_over_10mb_413 (13MB body) to match the new raised limit. Frontend E2E via Playwright as analyst on /takedowns: header 'IMPORT CSV/EXCEL' button opens tk-import-dialog with title 'IMPORT TAKEDOWNS DARI CSV ATAU EXCEL'; both template buttons tk-download-template-btn (CSV) + tk-download-template-xlsx-btn (XLSX, emerald) visible; XLSX download triggers 'ceid-takedowns-template.xlsx' (PK\\x03\\x04 verified, 5366 bytes); file input accept attribute includes .csv,.xlsx,+mime types; .txt file rejected with toast 'File harus berformat .csv atau .xlsx'; >10MB CSV rejected with toast 'File melebihi 10MB'; XLSX file selected shows 'N KB · Excel', CSV shows 'N KB · CSV'; full XLSX upload → Validate (dry run) shows Valid=2/Skipped=1 with 'Baris 4 · reporter wajib diisi / content_url harus dimulai dengan http:// atau https://', → Import Data shows Imported=2 and rows appear in table with TEST_UI_XlsxE2E_* reporters + auto TD-YYYYMMDD-NNN numbers.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_phase2_iter6_xlsx.py",
+    "/app/backend/tests/test_phase2_iter4_import.py",
+    "/app/test_reports/pytest/phase2_iter6_xlsx.xml",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py has grown to 1293 lines (up ~80 from iter 5). The XLSX template generator + _parse_xlsx helper + import branching add another ~100 lines to the takedowns block. Strongly recommend extracting routers/takedowns.py and services/takedown_bulk.py (CSV+XLSX parsing) now — otherwise every future iteration compounds the tech debt.",
+    "TAKEDOWN_SAMPLE_ROWS is now shared between CSV and XLSX templates (good DRY). Consider also sharing the required/optional header lists as constants — they're currently hardcoded in the frontend dialog markup and could drift.",
+    "The 10MB limit is enforced AFTER buffering the whole file into memory (raw = await file.read()). For XLSX this is worse than CSV because openpyxl.load_workbook(read_only=True) also holds the workbook object. Consider streaming to SpooledTemporaryFile + max_bytes guard at the ASGI middleware layer.",
+    "_parse_xlsx uses read_only=True which is efficient, but it does NOT explicitly limit max_row/max_col — a malicious .xlsx with millions of empty rows can still exhaust memory. Consider a hard cap (e.g., 50k rows).",
+    "openpyxl exception handling in _parse_xlsx catches broad Exception → HTTPException 400. Good for user-facing errors but hides root cause. Log the original error server-side for observability.",
+    "Boolean coercion via str(True) → 'True' (capitalized). If the description column represents user-facing text and Excel users often have TRUE/FALSE for flags, consider explicit bool→'ya'/'tidak' or bool→'true'/'false' normalization. Current 'True' works but is inconsistent with Indonesian UI.",
+    "downloadTemplate(format) in TakedownsPage.jsx now branches on 'xlsx' vs 'csv' — fine, but uses fetch() directly instead of the shared api (axios) helper used elsewhere in the file. Extract a common api.download(endpoint, filename) helper — pattern is now duplicated in TakedownsPage + likely other places.",
+    "The two template buttons (cyan CSV + emerald XLSX) use hardcoded color classes. Consider Button variants for consistency with the rest of the design system.",
+    "The report_number sequencing at import time uses count_documents+regex then i+existing+1 — still NOT atomic across concurrent imports (unchanged from prior iter). Two simultaneous XLSX imports at same second could collide. Persist a sequence doc via findOneAndUpdate.",
+    "TakedownsPage.jsx is now 853 lines — up from 836. Extract TakedownImportDialog (~200 lines) as its own component; the file already imports 20+ components/hooks."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_phase2_iter6_xlsx.py (new, 20 tests, ALL PASS)",
+    "/app/backend/tests/test_phase2_iter4_import.py (updated 5MB → 10MB legacy test to match raised limit)",
+    "/app/test_reports/pytest/phase2_iter6_xlsx.xml (junit output for new tests)",
+    "/app/test_reports/pytest/pytest_results.xml (combined 127/127 junit)"
+  ],
+  "success_rate": {
+    "backend": "100% (20/20 new XLSX + 107/107 prior = 127/127 total)",
+    "frontend": "100% (all XLSX UI features + E2E upload/validate/import verified)"
+  },
+  "test_credentials": "admin@ceid.id/Admin@2026, analyst@ceid.id/Analyst@2026, executive@ceid.id/Executive@2026 — all verified working",
+  "seed_data_creation": "None permanent. Backend tests use TEST_Xlsx*/TEST_XM_*/TEST_XCoerce/TEST_XlsxAnalyst prefixes and self-clean via DELETE. Frontend E2E uses TEST_UI_XlsxE2E_* — cleaned up via admin API after run. Verified 0 leftover TEST_* rows.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Phase 2 iter 6 (XLSX import + template) fully working. New endpoint: GET /api/takedowns/template-xlsx (auth required, returns application/vnd.openxmlformats-officedocument.spreadsheetml.sheet with ceid-takedowns-template.xlsx). Import endpoint POST /api/takedowns/import now detects .xlsx via filename and uses _parse_xlsx helper; response now includes file_type ('csv' or 'xlsx'). Size limit raised from 5MB → 10MB for both formats. openpyxl==3.1.5 is a required dependency. Frontend test IDs unchanged from iter 4 EXCEPT new: tk-download-template-xlsx-btn (emerald color, sits next to tk-download-template-btn). Dialog title now 'Import Takedowns dari CSV atau Excel' (renders uppercase). File input accept: '.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'. TAKEDOWN_SAMPLE_ROWS constant in server.py is shared between CSV and XLSX templates.",
+  "rca_of_the_issue": "No product bugs found. One legacy test-side fix: test_phase2_iter4_import.py::test_reject_over_5mb_413 was written when limit was 5MB; iter 6 raised limit to 10MB, so the 12MB test body still exceeded 10MB but the test assertion + name reflected old spec. Renamed to test_reject_over_10mb_413 and bumped body to ~24MB. This is a test hygiene fix, not a product bug."
+}
