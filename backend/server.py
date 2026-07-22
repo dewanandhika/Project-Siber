@@ -458,6 +458,131 @@ async def reference_options():
         "statuses": ["new", "investigating", "analysis", "resolved"],
     }
 
+# ---------- Executive Report ----------
+async def _build_report_payload(start_iso: str, end_iso: str):
+    """Aggregate stats + incidents for a date range."""
+    query = {"created_at": {"$gte": start_iso, "$lte": end_iso}}
+    threats_in_range = await db.threats.find(query, {"_id": 0}).sort("created_at", -1).to_list(5000)
+
+    total = len(threats_in_range)
+    active = sum(1 for t in threats_in_range if t.get("status") in ("new", "investigating", "analysis"))
+    resolved = sum(1 for t in threats_in_range if t.get("status") == "resolved")
+    critical = sum(1 for t in threats_in_range if t.get("severity") == "Critical" and t.get("status") != "resolved")
+
+    def _counts(field):
+        c = {}
+        for t in threats_in_range:
+            k = t.get(field)
+            if k:
+                c[k] = c.get(k, 0) + 1
+        return c
+
+    cat_counts = _counts("category")
+    reg_counts = _counts("region")
+    plat_counts = _counts("platform")
+
+    # Build 14-day trend ending at end_date
+    try:
+        end_dt = datetime.fromisoformat(end_iso.replace("Z", "+00:00"))
+    except Exception:
+        end_dt = now_utc()
+    trend = []
+    for i in range(13, -1, -1):
+        day = (end_dt - timedelta(days=i)).date().isoformat()
+        count = sum(1 for t in threats_in_range if t["created_at"].startswith(day))
+        crit = sum(1 for t in threats_in_range if t["created_at"].startswith(day) and t.get("severity") == "Critical")
+        trend.append({"date": day[5:], "count": count, "critical": crit})
+
+    sev_counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
+    for t in threats_in_range:
+        s = t.get("severity")
+        if s in sev_counts:
+            sev_counts[s] += 1
+
+    stats = {
+        "total": total, "active": active, "resolved": resolved, "critical": critical,
+        "categories": [{"name": k, "value": v} for k, v in cat_counts.items()],
+        "regions": sorted([{"name": k, "value": v} for k, v in reg_counts.items()], key=lambda x: -x["value"])[:10],
+        "platforms": [{"name": k, "value": v} for k, v in plat_counts.items()],
+        "trend": trend,
+        "severity": [{"name": k, "value": v} for k, v in sev_counts.items()],
+    }
+    return stats, threats_in_range
+
+
+def _parse_range(start: Optional[str], end: Optional[str]):
+    """Return (start_dt, end_dt, start_iso, end_iso)."""
+    if end:
+        try:
+            end_dt = datetime.fromisoformat(end.replace("Z", "+00:00"))
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid end date")
+    else:
+        end_dt = now_utc()
+    if not end_dt.tzinfo:
+        end_dt = end_dt.replace(tzinfo=timezone.utc)
+    end_dt = end_dt.replace(hour=23, minute=59, second=59, microsecond=0)
+
+    if start:
+        try:
+            start_dt = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid start date")
+    else:
+        start_dt = end_dt - timedelta(days=6)
+    if not start_dt.tzinfo:
+        start_dt = start_dt.replace(tzinfo=timezone.utc)
+    start_dt = start_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    if start_dt > end_dt:
+        raise HTTPException(status_code=400, detail="start_date harus sebelum end_date")
+
+    return start_dt, end_dt, start_dt.isoformat(), end_dt.isoformat()
+
+
+@api.get("/reports/executive/preview")
+async def executive_report_preview(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    start_dt, end_dt, start_iso, end_iso = _parse_range(start_date, end_date)
+    stats, incidents = await _build_report_payload(start_iso, end_iso)
+    alerts_doc = await dashboard_alerts(user)  # reuse existing helper by calling function
+    top_incidents = sorted(
+        [i for i in incidents if i.get("severity") in ("Critical", "High")],
+        key=lambda i: (0 if i["severity"] == "Critical" else 1, i["created_at"]), reverse=False
+    )[:6]
+    return {
+        "period": {"start": start_dt.isoformat(), "end": end_dt.isoformat()},
+        "stats": stats,
+        "top_incidents": top_incidents,
+        "alerts": alerts_doc.get("alerts", []),
+    }
+
+
+@api.get("/reports/executive")
+async def executive_report_pdf(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    from reports import build_executive_pdf
+    start_dt, end_dt, start_iso, end_iso = _parse_range(start_date, end_date)
+    stats, incidents = await _build_report_payload(start_iso, end_iso)
+    alerts_doc = await dashboard_alerts(user)
+    pdf_bytes = build_executive_pdf(
+        stats=stats, incidents=incidents, alerts=alerts_doc.get("alerts", []),
+        start_date=start_dt, end_date=end_dt,
+        requester_name=user.get("name", "Executive"),
+    )
+    filename = f"CEID-Executive-Report-{start_dt.strftime('%Y%m%d')}-{end_dt.strftime('%Y%m%d')}.pdf"
+    return FastAPIResponse(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
 # ---------- Startup: seed admin + dummy data ----------
 INDO_LOCATIONS = [
     ("Jakarta", -6.2088, 106.8456), ("Surabaya", -7.2575, 112.7521),

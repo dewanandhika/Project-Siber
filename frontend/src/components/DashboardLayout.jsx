@@ -1,5 +1,5 @@
 import { Outlet, NavLink, useLocation } from "react-router-dom";
-import { Shield, LayoutDashboard, ShieldAlert, Map, LogOut, Bell, User, ChevronRight, Briefcase } from "lucide-react";
+import { Shield, LayoutDashboard, ShieldAlert, Map, LogOut, Bell, User, ChevronRight, Briefcase, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import api from "@/lib/api";
@@ -13,11 +13,11 @@ const NAV = [
   { to: "/threats", label: "Threat Monitoring", icon: ShieldAlert, badge: null },
   { to: "/incidents", label: "Incident Management", icon: Briefcase, badge: null },
   { to: "/map", label: "Digital Threat Map", icon: Map, badge: null },
+  { to: "/reports", label: "Intelligence Report", icon: FileText, badge: null },
 ];
 
 const DEFERRED = [
   { label: "Statistics", tag: "P2" },
-  { label: "Intelligence Report", tag: "P2" },
   { label: "User Management", tag: "P2" },
 ];
 
@@ -123,6 +123,8 @@ export default function DashboardLayout() {
             <span className="text-slate-300">
               {location.pathname === "/"
                 ? "Executive Overview"
+                : location.pathname.startsWith("/reports")
+                ? "Intelligence Report"
                 : location.pathname.startsWith("/threats") || location.pathname.startsWith("/incidents")
                 ? (location.pathname.match(/\/(threats|incidents)\/[^/]+/) ? "Incident Detail" : "Threat Monitoring")
                 : "Digital Threat Map"}

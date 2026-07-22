@@ -1,0 +1,45 @@
+{
+  "summary": "CEID Phase 2 iteration 2 (Executive PDF Report) full E2E testing. Added 15 new pytest cases for /api/reports/executive/preview (default 7-day range, custom range, invalid dates 400, start>end 400, unauth 401, top_incidents shape) and /api/reports/executive (PDF signature, filename pattern, all 3 roles allowed, unauth 401, invalid range). All 15 backend tests pass. Playwright E2E for /reports page as executive: sidebar nav, all data-testids present, default 7-day range, preset-7d/14d/30d update dates correctly, refresh preview reloads, stat cards + Ancaman Utama table (max 6 Critical/High) + Top Kategori/Wilayah + alerts sections render, download PDF triggers blob download with filename CEID-Executive-Report-YYYYMMDD-YYYYMMDD.pdf. UI screenshot confirms polished dark cyber theme.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_phase2_reports.py",
+    "/app/backend/tests/test_phase2_timeline.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/phase2_reports_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py now ~710 lines. Original Phase 2 iter1 suggestion still stands: split into routers/ (auth, threats, timeline, documents, dashboard, reports) + services/ (seed, report_payload). The reports endpoint alone adds ~120 lines and pulls a heavy dep chain (reportlab, matplotlib) that's imported inside the endpoint — fine for lazy load but should live in its own module import boundary.",
+    "reports.py hardcodes chart palette + PDF layout in one 415-line file. Consider splitting into reports/charts.py (matplotlib helpers) + reports/pdf_builder.py (reportlab flow) for readability.",
+    "matplotlib pyplot state is global; if this endpoint is hit concurrently by multiple users the shared rcParams/state could leak. Consider using per-request figure creation with plt.figure() context managers or a threadlock, or use a headless plotting lib. Currently mitigated by plt.close(fig), but rcParams.update in _chart_style() mutates process-global state.",
+    "matplotlib is CPU-heavy and this is an async endpoint. build_executive_pdf() runs sync inside the event loop — could block other requests. Recommend wrapping in await asyncio.get_event_loop().run_in_executor(None, build_executive_pdf, ...).",
+    "_build_report_payload uses a string-prefix trend match (t['created_at'].startswith(day)) — works because created_at is ISO. This is duplicated between /dashboard/stats and /reports/executive/preview; extract into a shared helper.",
+    "Frontend ReportsPage.jsx download uses fetch + localStorage token (not the shared axios `api` instance). Same duplication called out in Phase2 iter1 for downloadDoc. Consider adding a `api.download(url, filename)` helper to /lib/api.",
+    "preset button data-testids use days+1 (preset-7d for days=6, preset-30d for days=29) which is correct but implicit — a comment would help.",
+    "No 404/empty-state UI when preview returns 0 stats.total (e.g., far-future range). Currently shows all zeros gracefully but no explicit 'no data in range' message.",
+    "Frontend does not disable preset/refresh buttons while loading — user can spam requests. Minor UX polish.",
+    "Executive report endpoint has no rate limiting; PDF generation is expensive (~2s), so a malicious authenticated user could DoS the server."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_phase2_reports.py (new, 15 tests)",
+    "/app/test_reports/pytest/phase2_reports_results.xml (junit output)"
+  ],
+  "success_rate": {
+    "backend": "100% (15/15 new + 45/45 prior = 60/60 total)",
+    "frontend": "100% critical /reports flow"
+  },
+  "test_credentials": "executive@ceid.id/Executive@2026, admin@ceid.id/Admin@2026, analyst@ceid.id/Analyst@2026 — all verified working",
+  "seed_data_creation": "None. Tests read-only against existing seeded 120 threats.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Phase 2 iter 2 (Executive PDF Report) is fully working. Backend endpoints: GET /api/reports/executive/preview (JSON: period.start/end ISO, stats {total/active/resolved/critical/categories/regions/platforms/trend/severity}, top_incidents Critical/High only max 6 sorted Critical-first, alerts), GET /api/reports/executive (application/pdf, %PDF- signature, Content-Disposition attachment; filename=CEID-Executive-Report-{YYYYMMDD}-{YYYYMMDD}.pdf). Both endpoints: no RBAC (all authenticated roles allowed), 401 without auth, 400 for invalid dates or start>end. Default range = last 7 days (6-day diff since inclusive end-of-day). PDF size ~80KB for 7-day / 120 seeded threats. Frontend /reports data-testids: reports-page, report-start, report-end, preset-7d, preset-14d, preset-30d, refresh-preview-btn, download-pdf-btn. Uses fetch+blob (not axios) for PDF download because streaming. Filename in client: `CEID-Executive-Report-${start.replaceAll('-','')}-${end.replaceAll('-','')}.pdf` which matches backend.",
+  "rca_of_the_issue": "No bugs found in this iteration."
+}

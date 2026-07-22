@@ -7,6 +7,7 @@ import DashboardPage from "@/pages/DashboardPage";
 import ThreatsPage from "@/pages/ThreatsPage";
 import MapPage from "@/pages/MapPage";
 import IncidentDetailPage from "@/pages/IncidentDetailPage";
+import ReportsPage from "@/pages/ReportsPage";
 import DashboardLayout from "@/components/DashboardLayout";
 
 function Protected({ children }) {
@@ -40,6 +41,7 @@ function AppRoutes() {
         <Route path="incidents" element={<ThreatsPage />} />
         <Route path="incidents/:id" element={<IncidentDetailPage />} />
         <Route path="map" element={<MapPage />} />
+        <Route path="reports" element={<ReportsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
