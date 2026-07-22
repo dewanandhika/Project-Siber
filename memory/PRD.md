@@ -45,6 +45,14 @@ Buatkan sebuah aplikasi web bernama CEID (Cyber Executive Intelligence Dashboard
   - Frontend page: 6 KPI cards, alert banner, platform breakdown, full table with all requested columns (No. Laporan/Tanggal/Pelapor/Platform/Kategori/URL/No. Komdigi/Status/Durasi/Aksi), CRUD dialog, filters, overdue toggle, executive read-only.
   - Seeded 64 realistic takedown records (weights [1,3,5,6,2,2]).
   - 24 new pytest cases, all pass. Frontend E2E verified for both admin (CRUD) and executive (read-only).
+- ✅ **Takedown CSV Bulk Import** (iter 4) — new endpoints:
+  - `GET /api/takedowns/template` returns branded CSV template with 8 columns + 2 sample rows
+  - `POST /api/takedowns/import` (multipart, `dry_run` form field) — validates each row, returns `{created, valid_count, skipped, errors[], total_errors}`
+  - Row-level validation: required fields, platform/category/status enum, URL format; file-level: encoding (UTF-8 BOM + latin-1), size (5MB), CSV format, headers
+  - Auto-generates sequential report numbers, sets submitted_at/completed_at per status
+  - Frontend Import dialog: template download, drag-and-drop file picker, dry-run preview, real import with per-row error details ("Baris N · pelapor" + bullet list)
+  - RBAC: analyst/admin only; executive gets 403
+  - 23 new pytest cases, all pass (107/107 total).
 
 ## Phase 2 — Backlog (Prioritized)
 - **P0**
